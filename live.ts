@@ -2,13 +2,13 @@ import type { SupportDeps } from './tools'
 import type { VisitorDeps } from './public/surface'
 import { newVisitorToken } from './public/identity'
 // The pipeline stream implements the default export (pipeline/index.ts, the agreed interface).
-import onVisitorMessage from './pipeline'
+import onVisitorMessage, { onVisitorConsent } from './pipeline'
 import { randomBytes } from 'node:crypto'
 import { secretsOf, type OfficialModuleContext } from 'eigen-sdk/official'
 import { PgSupportStore } from './db-store'
 import { supportFeed } from './feed'
 import { fileDeskAnswer } from './pipeline/desk-answers'
-import { pipelineDeps } from './pipeline/live'
+import { brandColors, emailSenders, ownerBookingPages, pipelineDeps, sendMailAs } from './pipeline/live'
 import { SITE_SECRET_NAME, SUPPORT_MODULE_ID } from './types'
 
 /**
@@ -18,7 +18,9 @@ import { SITE_SECRET_NAME, SUPPORT_MODULE_ID } from './types'
  *  - secrets: the host seal (`secretsOf(ctx)`); a site's secret is stored sealed, opened only to reveal;
  *  - events: `ctx.events.emit` (types declared in published/shell.ts);
  *  - people: the company's members (names, and duty must name members);
- *  - desk answers: the module's own knowledge (pipeline/desk-answers.ts), embedded as the person filing.
+ *  - desk answers: the module's own knowledge (pipeline/desk-answers.ts), embedded as the person filing;
+ *  - other modules (pipeline/live.ts): the owner's booking pages (Calendar), the Email module's senders
+ *    and email.send_mail (as the person replying), the active Brand visual set's colours.
  */
 
 let bound: OfficialModuleContext | null = null
@@ -52,11 +54,25 @@ export async function supportDeps(): Promise<SupportDeps> {
     members: () => ctx.people.members(),
     feed: supportFeed,
     fileDeskAnswer: async (call, input) => fileDeskAnswer(await pipelineDeps(), { ...input, filedBy: call.principal.id }),
+    bookingPages: ownerBookingPages,
+    senders: emailSenders,
+    sendMail: sendMailAs,
   }
 }
 
 /** The public visitor surface's wiring (public/surface.ts): the same store, seal and feed, no registry. */
 export async function visitorDeps(): Promise<VisitorDeps> {
   const d = await supportDeps()
-  return { now: d.now, store: d.store, emit: d.emit, openSecret: d.openSecret, members: d.members, feed: d.feed, onVisitorMessage, newVisitorToken }
+  return {
+    now: d.now,
+    store: d.store,
+    emit: d.emit,
+    openSecret: d.openSecret,
+    members: d.members,
+    feed: d.feed,
+    onVisitorMessage,
+    onConsent: onVisitorConsent,
+    brandColors,
+    newVisitorToken,
+  }
 }

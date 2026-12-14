@@ -3,6 +3,8 @@ import { toolRefusal, type ModuleMember, type ToolContext, type ToolDescriptor }
 import { assertOverride, assertSlot, whoIsOnDuty } from './duty'
 import { reachesPerson } from './escalation'
 import type { Feed } from './feed'
+import { escapeHtml } from './public/chat-page'
+import { primaryLanguage } from './pipeline/text'
 import {
   CONVERSATION_STATES,
   DEFAULT_STYLE,
@@ -49,6 +51,24 @@ export type SupportDeps = {
   feed: Feed
   /** Saves a person's answer into the module's desk answers (embedded, searched by the pipeline, plan §3.3). */
   fileDeskAnswer: (ctx: ToolContext, input: { question: string; answer: string; gapId: string | null }) => Promise<{ id: string }>
+  /** The company owner's Calendar booking pages (the pipeline hands the rules' page out as the owner). */
+  bookingPages: () => Promise<Array<{ id: string; title: string; active: boolean; url: string }>>
+  /** The Email module's senders (email.sender_list), as the person asking. */
+  senders: (ctx: ToolContext) => Promise<Array<{ address: string; displayName: string | null; isDefault: boolean }>>
+  /** One email through the Email module (email.send_mail), as the person replying. */
+  sendMail: (ctx: ToolContext, mail: { to: string; from: string; replyTo: string; subject: string; text: string; html: string }) => Promise<void>
+}
+
+/** A person's email reply to a visitor (plan §3.3), in the visitor's language (en, de). */
+const EMAIL_REPLY = {
+  en: { subject: (bot: string) => `Your chat with ${bot}`, footer: 'You can answer this email; it reaches our support team. If you open the chat on our website again, you will find this reply there too.' },
+  de: { subject: (bot: string) => `Dein Chat mit ${bot}`, footer: 'Du kannst auf diese E-Mail antworten; sie erreicht unser Support-Team. Wenn du den Chat auf unserer Website wieder öffnest, findest du diese Antwort auch dort.' },
+} as const
+
+export function emailReply(language: string | null, botName: string, text: string): { subject: string; text: string; html: string } {
+  const l = EMAIL_REPLY[primaryLanguage(language) === 'de' ? 'de' : 'en']
+  const para = (t: string) => `<p>${escapeHtml(t).replace(/\n/g, '<br>')}</p>`
+  return { subject: l.subject(botName), text: `${text}\n\n--\n${l.footer}`, html: `${para(text)}<hr>${para(l.footer)}` }
 }
 
 const MEMBERS = { roles: ['admin', 'member'] }
@@ -128,6 +148,7 @@ const conversationWire = (c: Conversation) => ({
   lastMessageAt: c.lastMessageAt.toISOString(),
   escalatedAt: iso(c.escalatedAt),
   closedAt: iso(c.closedAt),
+  consentAt: iso(c.consentAt),
 })
 
 const messageWire = (m: Message) => ({
@@ -175,6 +196,7 @@ const conversationSchema = z.object({
   lastMessageAt: z.string(),
   escalatedAt: z.string().nullable(),
   closedAt: z.string().nullable(),
+  consentAt: z.string().nullable(),
 })
 
 const gapSchema = z.object({
@@ -271,9 +293,10 @@ const rulesSchema = z
     areas: z.array(z.string().trim().min(1).max(60)).max(30).describe('The company’s support areas (Jev picks one per message; at least two, or none to skip the area).'),
     costCapCents: z.number().int().min(0).max(100_000).describe('AI cost cap per conversation, in cents.'),
     retentionMonths: z.number().int().min(1).max(120),
-    bookingPageId: z.string().min(1).nullable().describe('The Calendar booking page the bot hands out; null for none.'),
+    bookingPageId: z.string().min(1).nullable().describe('The Calendar booking page the bot hands out: one of the company owner’s (support.booking_pages); null for none.'),
     docsUrl: z.string().url().startsWith('https://').nullable(),
     pickupMinutes: z.number().int().min(1).max(240).describe('Minutes the person on duty has before the default person is told.'),
+    replyFrom: z.email().nullable().describe('The support mailbox email replies go out from: one of the Email module’s senders (support.reply_senders); null for none.'),
   })
   .strict()
 const rulesSetInput = rulesSchema.partial().strict()
@@ -698,7 +721,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       name: 'support.rules_get',
       module: SUPPORT_MODULE_ID,
       summary:
-        'Support rules: the support areas, AI cost cap per conversation (cents), retention (months), the booking page the bot hands out, the docs link, the pickup time before the default person is told, and which tiers can reach a person (pro only, for now).',
+        'Support rules: the support areas, AI cost cap per conversation (cents), retention (months), the booking page the bot hands out, the docs link, the pickup time before the default person is told, the sender email replies go out from, and which tiers can reach a person (pro only, for now).',
       auditClass: 'read',
       permission: MEMBERS,
       inputSchema: none,
@@ -712,20 +735,82 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       name: 'support.rules_set',
       module: SUPPORT_MODULE_ID,
       summary:
-        'Change support rules (only the fields given): areas (at least two, or none), costCapCents, retentionMonths, bookingPageId (or null), docsUrl (https or null), pickupMinutes. Which tiers reach a person is not a setting yet: pro only.',
+        'Change support rules (only the fields given): areas (at least two, or none), costCapCents, retentionMonths, bookingPageId (one of the company owner’s, support.booking_pages, or null), docsUrl (https or null), pickupMinutes, replyFrom (the sender email replies go out from, support.reply_senders, or null). Which tiers reach a person is not a setting yet: pro only.',
       auditClass: 'mutate',
       approvalRisk: 'internal',
       activity: () => 'Changed the support rules',
       permission: ADMIN,
       inputSchema: rulesSetInput,
       outputSchema: rulesSchema,
-      handler: async (_ctx, input) => {
+      handler: async (ctx, input) => {
         const i = rulesSetInput.parse(input)
         const d = await deps()
         const next = rulesSchema.parse({ ...(await d.store.rules()), ...i })
         if (next.areas.length === 1) throw toolRefusal('invalid_input', 'Give at least two support areas, or none.')
         if (new Set(next.areas).size !== next.areas.length) throw toolRefusal('invalid_input', 'The support areas repeat a name.')
+        if (i.bookingPageId) {
+          const page = (await d.bookingPages()).find((p) => p.id === i.bookingPageId)
+          if (!page) throw toolRefusal('invalid_input', `The booking page ${i.bookingPageId} is not one of the company owner’s (support.booking_pages lists them; the bot hands it out as the owner).`)
+          if (!page.active) throw toolRefusal('invalid_input', `The booking page “${page.title}” is switched off; switch it on in Calendar first.`)
+        }
+        if (i.replyFrom && !(await d.senders(ctx)).some((x) => x.address.toLowerCase() === i.replyFrom!.toLowerCase()))
+          throw toolRefusal('invalid_input', `${i.replyFrom} is not one of the Email module’s senders (support.reply_senders lists them).`)
         return d.store.setRules(next)
+      },
+    },
+    {
+      name: 'support.reply_by_email',
+      module: SUPPORT_MODULE_ID,
+      summary:
+        'Answer a support chat that waits for us (escalated, nobody on duty) by email to the visitor’s address, from the support sender in the rules (replyFrom), through the Email module (its permission and approval apply). Your words are stored in the chat as yours, so the visitor also sees them when they come back.',
+      auditClass: 'external',
+      approvalRisk: 'external',
+      activity: () => 'Answered a support chat by email',
+      permission: MEMBERS,
+      inputSchema: replyInput,
+      handler: async (ctx, input) => {
+        const i = replyInput.parse(input)
+        const me = personOf(ctx, 'replies to a visitor by email')
+        const d = await deps()
+        const c = await conversationOf(d, i.conversationId)
+        if (c.state !== 'waiting') throw toolRefusal('data_conflict', 'Only a chat that waits for us is answered by email; in a chat you hold, write in the chat (support.reply).')
+        if (!c.email) throw toolRefusal('data_conflict', 'The visitor left no email address in this chat.')
+        const from = (await d.store.rules()).replyFrom
+        if (!from) throw toolRefusal('invalid_input', 'No support sender is set: choose one in Support settings (support.rules_set replyFrom).')
+        const site = await d.store.site(c.siteId)
+        if (!site) throw new Error(`support: conversation ${c.id} names a missing site ${c.siteId}`)
+        // Sent first: a failed or refused send stores nothing, so the chat never shows a reply that did not go out.
+        await d.sendMail(ctx, { to: c.email, from, replyTo: from, ...emailReply(c.language, site.style.botName, i.text) })
+        const at = d.now()
+        const m = await d.store.addMessage({ conversationId: c.id, author: 'person', personId: me, text: i.text, sources: [], decisionIds: [], answers: {}, at })
+        await d.store.updateConversation(c.id, { lastMessageAt: at })
+        await d.feed.publish(c.id, { type: 'message', id: m.id, author: 'person', authorName: (await namesOf(d, [me]))[me] ?? null, text: m.text, sources: [], at: at.toISOString() })
+        return { message: messageWire(m), sentTo: c.email, from }
+      },
+    },
+    {
+      name: 'support.booking_pages',
+      module: SUPPORT_MODULE_ID,
+      summary:
+        'The booking pages the support bot may hand out: exactly the company owner’s Calendar booking pages (the bot hands its link out as the owner), with title, whether it is on, and its public link.',
+      auditClass: 'read',
+      permission: ADMIN,
+      inputSchema: none,
+      handler: async (_ctx, input) => {
+        none.parse(input)
+        return { pages: await (await deps()).bookingPages() }
+      },
+    },
+    {
+      name: 'support.reply_senders',
+      module: SUPPORT_MODULE_ID,
+      summary: 'The addresses a support email reply can go out from: the Email module’s senders (email.sender_list), the default marked.',
+      auditClass: 'read',
+      permission: ADMIN,
+      inputSchema: none,
+      handler: async (ctx, input) => {
+        none.parse(input)
+        return { senders: await (await deps()).senders(ctx) }
       },
     },
   ]

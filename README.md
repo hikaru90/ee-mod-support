@@ -41,6 +41,41 @@ knowledge index refresh, on the module's tick.
 - The core's copies (`modules/locked-decision-kinds/support.ts`, `contracts/sdk/official/published/support/shell.ts`)
   must stay byte-equal in substance to `decision-kinds.ts` and `published/shell.ts`.
 
+## Finish (2026-12-14)
+
+- **Cited website links are on the website's own domain.** The knowledge refresh reads `website.site_info`
+  (shape checked) and cites each published page by the link it gives. When `site_info` links to the
+  console (the site has no domain of its own) the website source fails loud: its passages are dropped,
+  the Drive and wiki sources still sync, and the refresh throws naming the cause. Nothing is cited from
+  the console.
+- **Reply by email** (plan §3.3): `support.reply_by_email` answers a chat in `waiting` that has a
+  visitor email, through the Email module's `email.send_mail`, called as the person replying (via module;
+  Email's permission and approval gate apply). Sent first, then stored as the person's message and
+  published to the chat, so a visitor who comes back sees it. The sender is `rules.replyFrom`, picked in
+  settings from the Email module's senders (`support.reply_senders`); `support.rules_set` refuses an
+  address that isn't one. The desk shows "Reply by email" on such chats; it only calls the tool.
+- **Consent before a contact** (plan §2.4): when the bot asks for an email it notes `emailAskedAt` and the
+  chat page shows the email form with a consent line (en + de). An email given there (`/api/email`
+  requires `consent: true`), or typed into the chat after the ask, sets `consentAt`. A contact is made
+  only with `consentAt` and only when the bot had asked (sales interest or an escalation); a signed
+  identity's email alone is no consent.
+- **Abuse** (plan §4.3): after a `spam/abuse` answer the visitor's hashed session is stored in
+  `blocked_visitor` for 24 h; every public API endpoint answers it 403 "This chat is not available right
+  now." (the chat page shows the same in the visitor's language).
+- **Brand defaults:** a site's empty colours are the active Brand visual set's `--primary`,
+  `--background`, `--foreground` (as `#RRGGBB`, through `parseColor` from `eigen-sdk/official/brand-theme`),
+  resolved per request for the chat page and `/api/look`. The SDK has no reader for the active set, so
+  it is read with Brand's own tool `brand.visual_set_list` as the owner. Brand off or no active set →
+  the chat's neutral scheme; an active set missing one of the roles fails loud.
+- **Resume shows the state:** the session answer carries `personName` (with_person), `emailAsked` and
+  `consented`; after a reload the page shows "<name> joined" or "We've asked a person to join." as it does
+  live, and the email form with the consent line when the ask is still open.
+- **Booking page picker:** settings lists exactly the company owner's booking pages
+  (`support.booking_pages`, Calendar as the owner) and says why; `support.rules_set` refuses any other or
+  a switched-off one.
+- Migration `0003_finish` (add-only): `conversation.email_asked_at`, `conversation.consent_at`,
+  `rules.reply_from`, table `blocked_visitor`.
+
 ## Layout
 
 | Path | What |

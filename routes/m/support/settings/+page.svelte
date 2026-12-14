@@ -186,7 +186,40 @@
         <div class="space-y-1"><Label for="costCapCents">{m.support_rules_cost_cap()}</Label><Input id="costCapCents" name="costCapCents" type="number" min="0" value={data.rules.costCapCents} disabled={!data.admin} /></div>
         <div class="space-y-1"><Label for="retentionMonths">{m.support_rules_retention()}</Label><Input id="retentionMonths" name="retentionMonths" type="number" min="1" value={data.rules.retentionMonths} disabled={!data.admin} /></div>
         <div class="space-y-1"><Label for="pickupMinutes">{m.support_rules_pickup()}</Label><Input id="pickupMinutes" name="pickupMinutes" type="number" min="1" value={data.rules.pickupMinutes} disabled={!data.admin} /></div>
-        <div class="space-y-1"><Label for="bookingPageId">{m.support_rules_booking()}</Label><Input id="bookingPageId" name="bookingPageId" value={data.rules.bookingPageId ?? ''} disabled={!data.admin} /></div>
+        <div class="space-y-1 sm:col-span-2" data-testid="support-booking-page">
+          <Label for="bookingPageId">{m.support_rules_booking()}</Label>
+          {#if data.bookingPages?.ok}
+            <select id="bookingPageId" name="bookingPageId" class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm">
+              <option value="" selected={data.rules.bookingPageId === null}>{m.support_rules_booking_none()}</option>
+              {#each data.bookingPages.value.pages as p (p.id)}
+                <option value={p.id} selected={data.rules.bookingPageId === p.id}>{p.title}{p.active ? '' : ` ${m.support_rules_booking_off()}`}</option>
+              {/each}
+            </select>
+            <p class="text-xs text-muted-foreground">{m.support_rules_booking_help()}</p>
+          {:else if data.bookingPages}
+            <input type="hidden" name="bookingPageId" value={data.rules.bookingPageId ?? ''} />
+            <ErrorNotice class="text-xs" error={data.bookingPages.error.error} agent={data.bookingPages.error.agent} attempted={m.support_rules_booking()} />
+          {:else}
+            <p class="text-sm">{data.rules.bookingPageId ?? m.support_rules_booking_none()}</p>
+          {/if}
+        </div>
+        <div class="space-y-1 sm:col-span-2" data-testid="support-reply-from">
+          <Label for="replyFrom">{m.support_rules_reply_from()}</Label>
+          {#if data.senders?.ok}
+            <select id="replyFrom" name="replyFrom" class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm">
+              <option value="" selected={data.rules.replyFrom === null}>{m.support_rules_reply_from_none()}</option>
+              {#each data.senders.value.senders as x (x.address)}
+                <option value={x.address} selected={data.rules.replyFrom === x.address}>{x.displayName ? `${x.displayName} <${x.address}>` : x.address}</option>
+              {/each}
+            </select>
+            <p class="text-xs text-muted-foreground">{m.support_rules_reply_from_help()}</p>
+          {:else if data.senders}
+            <input type="hidden" name="replyFrom" value={data.rules.replyFrom ?? ''} />
+            <ErrorNotice class="text-xs" error={data.senders.error.error} agent={data.senders.error.agent} attempted={m.support_rules_reply_from()} />
+          {:else}
+            <p class="text-sm">{data.rules.replyFrom ?? m.support_rules_reply_from_none()}</p>
+          {/if}
+        </div>
         <div class="space-y-1 sm:col-span-2"><Label for="docsUrl">{m.support_rules_docs()}</Label><Input id="docsUrl" name="docsUrl" type="url" value={data.rules.docsUrl ?? ''} disabled={!data.admin} /></div>
         {#if data.admin}<div class="sm:col-span-2"><Button type="submit" size="sm" data-testid="support-save-rules">{m.support_save()}</Button>{@render savedNote('rules')}</div>{/if}
       </form>

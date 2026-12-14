@@ -9,7 +9,9 @@ import {
   presenceOf,
   type OfficialModuleContext,
   type RegistryCall,
+  type ToolContext,
 } from 'eigen-sdk/official'
+import { parseColor } from 'eigen-sdk/official/brand-theme'
 import { supportFeed } from '../feed'
 import { boundSupportContext } from '../live'
 import { PgSupportStore } from '../db-store'
@@ -61,14 +63,96 @@ export function costOf(response: unknown): number {
   return cost
 }
 
-// Shapes as ee-mod-website's tools return them (store.ts WebsitePage; get_page answers the page or null).
+// Shapes as ee-mod-website's tools return them (store.ts WebsitePage; get_page answers the page or null;
+// site_info: {url, pages:[{slug,title,status,url}]}, on the site's own domain when it has one, else on the console).
 const websiteList = z.array(z.object({ slug: z.string(), title: z.string(), kind: z.enum(['page', 'doc']), visibility: z.enum(['private', 'public']) }).passthrough())
 const websitePage = z.object({ slug: z.string(), title: z.string(), body: z.string() }).passthrough()
+const siteInfo = z
+  .object({ url: z.string().url(), pages: z.array(z.object({ slug: z.string(), title: z.string(), status: z.enum(['published', 'draft']), url: z.string().url() }).passthrough()) })
+  .passthrough()
 const driveList = z.object({ items: z.array(z.object({ type: z.enum(['file', 'folder']), id: z.string(), name: z.string(), mime: z.string().optional() }).passthrough()) }).passthrough()
 const driveRead = z.object({ file: z.object({ id: z.string(), name: z.string() }).passthrough(), content: z.string() }).passthrough()
 const wikiRead = z.object({ pages: z.array(z.object({ slug: z.string(), title: z.string(), body: z.string() }).passthrough()) })
 // As ee-mod-calendar's calendar.booking_pages returns them (booking.ts BookingPageDto): `active`, and `path` (/book/<slug>).
-const bookingPages = z.object({ pages: z.array(z.object({ id: z.string(), path: z.string().min(1), active: z.boolean() }).passthrough()) })
+const bookingPages = z.object({ pages: z.array(z.object({ id: z.string(), title: z.string(), path: z.string().min(1), active: z.boolean() }).passthrough()) })
+// As the Email module's email.sender_list returns them (core src/lib/core-modules/email/platform/tools.ts).
+const senderList = z.array(z.object({ address: z.string(), displayName: z.string().nullable(), isDefault: z.boolean() }).passthrough())
+// As Brand's brand.visual_set_list returns them (BrandVisualSet: status draft|active|retired, cssVars by role).
+const visualSets = z.array(z.object({ id: z.string(), status: z.enum(['draft', 'active', 'retired']), cssVars: z.record(z.string(), z.string()) }).passthrough())
+
+/** The company's public website origin from website.site_info; throws when the site has no domain of its own (its links would be the console). */
+async function publicSite(ctx: OfficialModuleContext): Promise<z.infer<typeof siteInfo>> {
+  const info = await run(ctx, 'website.site_info', {}, siteInfo)
+  if (new URL(info.url).origin === new URL(await hubServices(ctx).origin()).origin)
+    throw new Error('support: the website has no public domain of its own (website.site_info links to this console), so its pages are not cited to visitors until it has one')
+  return info
+}
+
+/** A Calendar booking page of the company owner, as the rules' picker lists it. */
+export type BookingPageOption = { id: string; title: string; active: boolean; url: string }
+
+/**
+ * The company owner's booking pages (calendar.booking_pages as the owner): the pipeline hands out the
+ * rules' page as the owner, so only the owner's pages can be chosen.
+ */
+export async function ownerBookingPages(): Promise<BookingPageOption[]> {
+  const ctx = boundSupportContext()
+  const { pages } = await run(ctx, 'calendar.booking_pages', {}, bookingPages)
+  const o = await hubServices(ctx).origin()
+  return pages.map((p) => ({ id: p.id, title: p.title, active: p.active, url: `${o}${p.path}` }))
+}
+
+/** A registry call carried by Support for the person who called its tool (provenance via: 'module', never more rights). */
+export const carriedFor = (call: ToolContext): RegistryCall => ({
+  principal: { id: call.principal.id, kind: call.principal.kind, roles: [...call.principal.roles], via: 'module', moduleId: SUPPORT_MODULE_ID, ...(call.principal.agentId ? { agentId: call.principal.agentId } : {}) },
+  requestId: call.requestId,
+})
+
+export type EmailSender = { address: string; displayName: string | null; isDefault: boolean }
+
+/** The Email module's senders (email.sender_list), as the person asking. */
+export async function emailSenders(call: ToolContext): Promise<EmailSender[]> {
+  const ctx = boundSupportContext()
+  const out = await ctx.registry.execute('email.sender_list', {}, carriedFor(call))
+  const parsed = senderList.safeParse(out)
+  if (!parsed.success) throw new Error(`support: email.sender_list answered an unexpected shape: ${parsed.error.message}`)
+  return parsed.data.map((s) => ({ address: s.address, displayName: s.displayName, isDefault: s.isDefault }))
+}
+
+/** One email through the Email module's email.send_mail, as the person replying (its permission and approval gate apply). */
+export async function sendMailAs(call: ToolContext, mail: { to: string; from: string; replyTo: string; subject: string; text: string; html: string }): Promise<void> {
+  await boundSupportContext().registry.execute('email.send_mail', mail, carriedFor(call))
+}
+
+/** Colours the chat uses when a site's style leaves them empty (plan §3.5). */
+export type BrandColors = { accent: string; background: string; text: string }
+
+const hex = (value: string, what: string): string => {
+  const c = parseColor(value, what)
+  const to = (n: number) => Math.round(Math.max(0, Math.min(1, n)) * 255).toString(16).padStart(2, '0')
+  return `#${to(c.r)}${to(c.g)}${to(c.b)}`
+}
+
+/**
+ * The active Brand visual set's colours (--primary, --background, --foreground as #RRGGBB), read with
+ * Brand's brand.visual_set_list as the owner: the SDK's brand-theme entry is pure helpers and has no
+ * reader for the active set. Null when Brand is off or no set is active (the chat's own neutral scheme);
+ * an active set missing one of the three roles fails loud.
+ */
+export async function brandColors(): Promise<BrandColors | null> {
+  const ctx = boundSupportContext()
+  if (!(await ctx.activations.get('brand'))) return null
+  const active = (await run(ctx, 'brand.visual_set_list', {}, visualSets)).filter((v) => v.status === 'active')
+  if (active.length === 0) return null
+  if (active.length > 1) throw new Error(`support: Brand answered ${active.length} active visual sets; there is one`)
+  const vars = active[0].cssVars
+  const role = (name: string) => {
+    const v = vars[name]
+    if (!v) throw new Error(`support: the active Brand visual set ${active[0].id} has no ${name}`)
+    return hex(v, `brand ${name}`)
+  }
+  return { accent: role('--primary'), background: role('--background'), text: role('--foreground') }
+}
 
 export async function pipelineDeps(): Promise<PipelineDeps> {
   const ctx = boundSupportContext()
@@ -105,12 +189,16 @@ export async function pipelineDeps(): Promise<PipelineDeps> {
     },
     readSources: {
       website: async () => {
+        // Cited links are on the website's own domain (site_info), never the console's.
+        const info = await publicSite(ctx)
+        const links = new Map(info.pages.filter((p) => p.status === 'published').map((p) => [p.slug, p.url]))
         const list = await run(ctx, 'website.list_pages', { visibility: 'public' }, websiteList)
-        const o = await origin()
         const docs: SourceDoc[] = []
         for (const p of list) {
           const page = await run(ctx, 'website.get_page', { slug: p.slug }, websitePage)
-          docs.push({ ref: page.slug, title: page.title, url: `${o}/${page.slug === 'index' ? '' : page.slug}`, text: page.body })
+          const url = links.get(page.slug)
+          if (!url) throw new Error(`support: website.site_info has no published link for the public page ${page.slug}`)
+          docs.push({ ref: page.slug, title: page.title, url, text: page.body })
         }
         return docs
       },

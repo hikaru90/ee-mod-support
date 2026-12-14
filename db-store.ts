@@ -41,10 +41,12 @@ type ConversationRow = {
   last_message_at: Date
   escalated_at: Date | null
   closed_at: Date | null
+  email_asked_at: Date | null
+  consent_at: Date | null
 }
 
 const CONVERSATION_COLUMNS = `id::text, site_id, visitor_session, tier, identity, email, state, holder_id, area, mood, language,
-  started_at, last_message_at, escalated_at, closed_at`
+  started_at, last_message_at, escalated_at, closed_at, email_asked_at, consent_at`
 
 const toConversation = (r: ConversationRow): Conversation => ({
   id: r.id,
@@ -62,6 +64,8 @@ const toConversation = (r: ConversationRow): Conversation => ({
   lastMessageAt: r.last_message_at,
   escalatedAt: r.escalated_at,
   closedAt: r.closed_at,
+  emailAskedAt: r.email_asked_at,
+  consentAt: r.consent_at,
 })
 
 type MessageRow = {
@@ -122,6 +126,8 @@ const PATCH_COLUMNS = {
   mood: 'mood',
   email: 'email',
   lastMessageAt: 'last_message_at',
+  emailAskedAt: 'email_asked_at',
+  consentAt: 'consent_at',
 } as const
 
 export class PgSupportStore implements SupportStore {
@@ -165,9 +171,9 @@ export class PgSupportStore implements SupportStore {
     const [site] = await s`SELECT 1 FROM site WHERE id = ${c.siteId}`
     if (!site) throw new Error(`No support site ${c.siteId}`)
     const [r] = await s<ConversationRow[]>`
-      INSERT INTO conversation (site_id, visitor_session, tier, identity, email, state, holder_id, area, mood, language, started_at, last_message_at, escalated_at, closed_at)
+      INSERT INTO conversation (site_id, visitor_session, tier, identity, email, state, holder_id, area, mood, language, started_at, last_message_at, escalated_at, closed_at, email_asked_at, consent_at)
       VALUES (${c.siteId}, ${c.visitorSession}, ${c.tier}, ${c.identity === null ? null : s.json(c.identity as unknown as postgres.JSONValue)}, ${c.email}, ${c.state}, ${c.holderId}, ${c.area}, ${c.mood},
-        ${c.language}, ${c.startedAt}, ${c.lastMessageAt}, ${c.escalatedAt}, ${c.closedAt})
+        ${c.language}, ${c.startedAt}, ${c.lastMessageAt}, ${c.escalatedAt}, ${c.closedAt}, ${c.emailAskedAt}, ${c.consentAt})
       RETURNING ${s.unsafe(CONVERSATION_COLUMNS)}`
     return toConversation(r)
   }
@@ -195,6 +201,17 @@ export class PgSupportStore implements SupportStore {
     const [r] = await s<ConversationRow[]>`
       UPDATE conversation SET ${s(values)} WHERE id::text = ${id} RETURNING ${s.unsafe(CONVERSATION_COLUMNS)}`
     return toConversation(r)
+  }
+
+  async blockVisitor(visitorSession: string, until: Date): Promise<void> {
+    await this.sql`
+      INSERT INTO blocked_visitor (visitor_session, until) VALUES (${visitorSession}, ${until})
+      ON CONFLICT (visitor_session) DO UPDATE SET until = GREATEST(blocked_visitor.until, EXCLUDED.until)`
+  }
+
+  async visitorBlockedUntil(visitorSession: string, now: Date): Promise<Date | null> {
+    const [r] = await this.sql<{ until: Date }[]>`SELECT until FROM blocked_visitor WHERE visitor_session = ${visitorSession} AND until > ${now}`
+    return r ? r.until : null
   }
 
   async gaps(opts: { open: boolean }): Promise<Gap[]> {
@@ -275,16 +292,16 @@ export class PgSupportStore implements SupportStore {
   async #ensureRules(tx: postgres.TransactionSql | postgres.Sql): Promise<void> {
     const d = DEFAULT_RULES
     await tx`
-      INSERT INTO rules (id, default_person_id, areas, cost_cap_cents, retention_months, booking_page_id, docs_url, pickup_minutes)
-      VALUES (true, NULL, ${d.areas}::text[], ${d.costCapCents}, ${d.retentionMonths}, ${d.bookingPageId}, ${d.docsUrl}, ${d.pickupMinutes})
+      INSERT INTO rules (id, default_person_id, areas, cost_cap_cents, retention_months, booking_page_id, docs_url, pickup_minutes, reply_from)
+      VALUES (true, NULL, ${d.areas}::text[], ${d.costCapCents}, ${d.retentionMonths}, ${d.bookingPageId}, ${d.docsUrl}, ${d.pickupMinutes}, ${d.replyFrom})
       ON CONFLICT (id) DO NOTHING`
   }
 
   async rules(): Promise<Rules> {
-    const [r] = await this.sql<{ areas: string[]; cost_cap_cents: number; retention_months: number; booking_page_id: string | null; docs_url: string | null; pickup_minutes: number }[]>`
-      SELECT areas, cost_cap_cents, retention_months, booking_page_id, docs_url, pickup_minutes FROM rules`
+    const [r] = await this.sql<{ areas: string[]; cost_cap_cents: number; retention_months: number; booking_page_id: string | null; docs_url: string | null; pickup_minutes: number; reply_from: string | null }[]>`
+      SELECT areas, cost_cap_cents, retention_months, booking_page_id, docs_url, pickup_minutes, reply_from FROM rules`
     if (!r) return structuredClone(DEFAULT_RULES)
-    return { areas: r.areas, costCapCents: r.cost_cap_cents, retentionMonths: r.retention_months, bookingPageId: r.booking_page_id, docsUrl: r.docs_url, pickupMinutes: r.pickup_minutes }
+    return { areas: r.areas, costCapCents: r.cost_cap_cents, retentionMonths: r.retention_months, bookingPageId: r.booking_page_id, docsUrl: r.docs_url, pickupMinutes: r.pickup_minutes, replyFrom: r.reply_from }
   }
 
   async setRules(x: Rules): Promise<Rules> {
@@ -292,7 +309,7 @@ export class PgSupportStore implements SupportStore {
       await this.#ensureRules(tx)
       await tx`
         UPDATE rules SET areas = ${x.areas}::text[], cost_cap_cents = ${x.costCapCents}, retention_months = ${x.retentionMonths},
-          booking_page_id = ${x.bookingPageId}, docs_url = ${x.docsUrl}, pickup_minutes = ${x.pickupMinutes}`
+          booking_page_id = ${x.bookingPageId}, docs_url = ${x.docsUrl}, pickup_minutes = ${x.pickupMinutes}, reply_from = ${x.replyFrom}`
     })
     return this.rules()
   }

@@ -1,5 +1,5 @@
 import type { Actions, PageServerLoad } from 'eigen-sdk/official/ui/types'
-import { act, field, member, run, type ConversationView, type GapView, type MessageView } from '../../../page-server'
+import { act, field, member, run, type ConversationView, type GapView, type MessageView, type RulesView } from '../../../page-server'
 import { CONVERSATION_STATES, MOODS, TIERS } from '../../../types'
 
 /**
@@ -28,12 +28,13 @@ export const load = (async ({ locals, url }) => {
   if (filter.tier) input.tiers = [filter.tier]
   if (filter.mood) input.moods = [filter.mood]
   const picked = url.searchParams.get('c')
-  const [listed, opened, gaps] = await Promise.all([
+  const [listed, opened, gaps, rules] = await Promise.all([
     run<Listed>(ctx, 'support.conversations_list', input),
     picked ? run<Opened>(ctx, 'support.conversation_get', { conversationId: picked }) : Promise.resolve(null),
     run<Gaps>(ctx, 'support.gaps_list', {}),
+    run<RulesView>(ctx, 'support.rules_get', {}),
   ])
-  return { admin, me: ctx.principal.id, filter, listed, opened, gaps }
+  return { admin, me: ctx.principal.id, filter, listed, opened, gaps, replyFrom: rules.replyFrom }
 }) satisfies PageServerLoad
 
 const conversationAction =
@@ -54,6 +55,13 @@ export const actions = {
     const form = await request.formData()
     const out = await act('reply', 'Sending your reply', 'support.reply', { conversationId: field(form, 'conversationId'), text: field(form, 'text') }, ctx)
     return out.ok ? { action: 'reply' as const, ok: true as const } : out.failure
+  },
+  /** support.reply_by_email: a chat that waits for us, answered to the visitor's email (plan §3.3). */
+  replyByEmail: async ({ locals, request }) => {
+    const { ctx } = await member(locals)
+    const form = await request.formData()
+    const out = await act('replyByEmail', 'Sending your email reply', 'support.reply_by_email', { conversationId: field(form, 'conversationId'), text: field(form, 'text') }, ctx)
+    return out.ok ? { action: 'replyByEmail' as const, ok: true as const } : out.failure
   },
   /** support.hand_back: the AI answers again. */
   handBack: conversationAction('handBack', 'Handing the chat back', 'support.hand_back'),

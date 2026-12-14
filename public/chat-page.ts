@@ -98,6 +98,7 @@ button{font:inherit;cursor:pointer}
 .who{display:block;font-size:12px;color:var(--muted);margin-bottom:2px}
 .sources{margin-top:6px;font-size:13px;display:flex;flex-direction:column;gap:2px}
 .sources a{color:inherit}
+.consent{margin:0;padding:0 14px;font-size:12px;color:var(--muted)}
 .note{align-self:center;text-align:center;font-size:13px;color:var(--muted);max-width:92%}
 .privacy{font-size:12px;color:var(--muted);padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius)}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
@@ -125,6 +126,7 @@ textarea,input{flex:1;min-width:0;font:inherit;color:var(--fg);background:var(--
   <button class="link" id="person" type="button" hidden></button>
   <button class="link" id="email-open" type="button" hidden></button>
 </div>
+<p class="consent" id="email-consent" hidden></p>
 <form id="email-form" hidden><input id="email" type="email" autocomplete="email" required><button class="send" type="submit" id="email-save"></button></form>
 <form id="composer"><textarea id="text" rows="1" maxlength="4000" required></textarea><button class="send" type="submit" id="send"></button></form>
 <script type="application/json" id="cfg">${scriptJson(config)}</script>
@@ -167,6 +169,7 @@ $('person').textContent = S.visitor_talk_to_person
 $('email-open').textContent = S.visitor_email_offer
 $('email').placeholder = S.visitor_email_placeholder
 $('email-save').textContent = S.visitor_email_save
+$('email-consent').textContent = S.visitor_email_consent
 
 function el(tag, cls, text) {
   const n = document.createElement(tag)
@@ -239,7 +242,21 @@ async function api(path, body, method) {
 }
 function failed(err) {
   console.error('support chat:', err && err.message)
-  note(err && err.status === 429 ? S.visitor_rate_limited : S.visitor_error)
+  note(err && err.status === 429 ? S.visitor_rate_limited : err && err.status === 403 ? S.visitor_unavailable : S.visitor_error)
+}
+// The email form always shows the consent line with it (plan §2.4): leaving an email there is consent.
+function showEmailForm(focus) {
+  if (conversation && conversation.email) return
+  $('email-consent').hidden = false
+  $('email-form').hidden = false
+  if (focus) $('email').focus()
+}
+function hideEmailForm() { $('email-consent').hidden = true; $('email-form').hidden = true }
+// The chat's state as a note, the same one it shows live: on resume after a reload.
+function stateNote() {
+  if (!conversation) return
+  if (conversation.state === 'with_person' && conversation.personName) note(fill(S.visitor_joined, 'name', conversation.personName))
+  else if (conversation.state === 'waiting') note(S.visitor_person_asked)
 }
 
 async function start() {
@@ -250,6 +267,8 @@ async function start() {
   canTalk = data.canTalkToPerson
   showIntro(data.messages.length > 0)
   for (const m of data.messages) addMessage(m)
+  stateNote()
+  if (conversation && conversation.emailAsked) showEmailForm(false)
   refreshBar()
   if (conversation) stream()
 }
@@ -310,6 +329,7 @@ function on(e) {
     case 'typing': $('typing').textContent = e.on ? S.visitor_typing : ''; return
     case 'person_joined': note(fill(S.visitor_joined, 'name', e.name)); return
     case 'person_left': note(S.visitor_left); return
+    case 'ask_email': showEmailForm(false); return
     case 'closed':
       $('typing').textContent = ''
       note(S.visitor_closed)
@@ -326,13 +346,13 @@ $('person').addEventListener('click', async () => {
   $('person').disabled = true
   try { await api('/api/person', {}); note(S.visitor_person_asked) } catch (err) { failed(err) } finally { $('person').disabled = false }
 })
-$('email-open').addEventListener('click', () => { $('email-form').hidden = false; $('email').focus() })
+$('email-open').addEventListener('click', () => showEmailForm(true))
 $('email-form').addEventListener('submit', async (ev) => {
   ev.preventDefault()
   try {
-    const data = await api('/api/email', { email: $('email').value })
+    const data = await api('/api/email', { email: $('email').value, consent: true })
     conversation = data.conversation
-    $('email-form').hidden = true
+    hideEmailForm()
     note(fill(S.visitor_email_saved, 'email', conversation.email))
     refreshBar()
   } catch (err) { failed(err) }

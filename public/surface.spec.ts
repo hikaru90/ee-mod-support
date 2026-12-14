@@ -18,12 +18,16 @@ let feed: Feed
 let pipeline: VisitorMessageInput[]
 let emitted: SupportEvent[]
 let surface: PublicSurface
+let consents: string[]
+let brand: { accent: string; background: string; text: string } | null
 
 beforeEach(async () => {
   store = new InMemorySupportStore()
   feed = createMemoryFeed()
   pipeline = []
   emitted = []
+  consents = []
+  brand = null
   await store.addSite({ ...site('site_1'), secretSealed: `sealed:${SECRET}` })
   surface = createSupportPublicSurface(async () => ({
     now: () => NOW,
@@ -33,6 +37,8 @@ beforeEach(async () => {
     members: async () => [{ id: 'anna', name: 'Anna', roles: ['member'] }],
     feed,
     onVisitorMessage: async (input) => void pipeline.push(input),
+    onConsent: async (conversationId) => void consents.push(conversationId),
+    brandColors: async () => brand,
     newVisitorToken: () => TOKEN,
   }))
 })
@@ -83,7 +89,7 @@ describe('support public surface', () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
     surface = createSupportPublicSurface(async () => ({
       now: () => NOW, store, emit: async () => {}, openSecret: async () => SECRET, members: async () => [], feed,
-      onVisitorMessage: async () => { throw new Error('jev down') }, newVisitorToken: () => TOKEN,
+      onVisitorMessage: async () => { throw new Error('jev down') }, onConsent: async () => {}, brandColors: async () => null, newVisitorToken: () => TOKEN,
     }))
     expect((await call('POST', '/api/messages', { body: { text: 'Hi' } })).status).toBe(201)
     await settle()
@@ -104,11 +110,51 @@ describe('support public surface', () => {
   it('without a token or site the API refuses; a bad email is a 400; a good one is kept', async () => {
     expect((await call('POST', '/api/messages', { token: null, body: { text: 'x' } })).status).toBe(401)
     expect((await call('POST', '/api/messages', { site: 'nope', body: { text: 'x' } })).status).toBe(404)
-    expect((await call('POST', '/api/email', { body: { email: 'a@k.de' } })).status).toBe(409)
+    expect((await call('POST', '/api/email', { body: { email: 'a@k.de', consent: true } })).status).toBe(409)
     await call('POST', '/api/messages', { body: { text: 'Hi' } })
-    expect((await call('POST', '/api/email', { body: { email: 'not an email' } })).status).toBe(400)
-    expect((await call('POST', '/api/email', { body: { email: 'v@k.de' } })).status).toBe(200)
-    expect((await store.conversations({ limit: 1 }))[0].email).toBe('v@k.de')
+    expect((await call('POST', '/api/email', { body: { email: 'not an email', consent: true } })).status).toBe(400)
+    // Without the consent the page sends from under the consent line: refused.
+    expect((await call('POST', '/api/email', { body: { email: 'v@k.de' } })).status).toBe(400)
+    expect((await call('POST', '/api/email', { body: { email: 'v@k.de', consent: true } })).status).toBe(200)
+    expect((await store.conversations({ limit: 1 }))[0]).toMatchObject({ email: 'v@k.de', consentAt: NOW })
+    await settle()
+    expect(consents).toHaveLength(1)
+  })
+
+  it('a visitor blocked after spam/abuse is refused with a neutral 403 on every endpoint, until the block ends', async () => {
+    await call('POST', '/api/messages', { body: { text: 'Hi' } })
+    const c = (await store.conversations({ limit: 1 }))[0]
+    await store.blockVisitor(c.visitorSession, new Date(NOW.getTime() + 3_600_000))
+    for (const [method, pattern, body] of [
+      ['POST', '/api/session', {}],
+      ['POST', '/api/messages', { text: 'again' }],
+      ['POST', '/api/person', {}],
+      ['POST', '/api/email', { email: 'v@k.de', consent: true }],
+      ['GET', '/api/events', undefined],
+    ] as const) {
+      const res = await call(method, pattern, { body })
+      expect(res.status, pattern).toBe(403)
+      expect(await res.json()).toEqual({ error: 'This chat is not available right now.' })
+    }
+  })
+
+  it('resume names who holds the chat and whether an email is still asked for', async () => {
+    await call('POST', '/api/messages', { body: { text: 'Hi' } })
+    const c = (await store.conversations({ limit: 1 }))[0]
+    await store.updateConversation(c.id, { state: 'with_person', holderId: 'anna', emailAskedAt: NOW })
+    const data = await (await call('POST', '/api/session', { body: {} })).json()
+    expect(data.conversation).toMatchObject({ state: 'with_person', personName: 'Anna', emailAsked: true, consented: false })
+  })
+
+  it('empty style colours are the active Brand visual set’s; set ones stay', async () => {
+    brand = { accent: '#112233', background: '#ffffff', text: '#000000' }
+    const site1 = await store.site('site_1')
+    await store.updateSite('site_1', { style: { ...site1!.style, accentColor: '#abcdef' } })
+    const look = await (await call('GET', '/api/look', { token: null })).json()
+    expect(look.accentColor).toBe('#abcdef')
+    const html = await (await call('GET', '/chat', { token: null })).text()
+    expect(html).toContain('--bg:#ffffff;')
+    expect(html).toContain('--fg:#000000;')
   })
 
   it('resume shows the chat as the visitor may see it: names, never ids or Jev’s answers', async () => {

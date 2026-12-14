@@ -26,6 +26,7 @@
   const ATTEMPTED = {
     takeOver: () => m.support_attempted_take_over(),
     reply: () => m.support_attempted_reply(),
+    replyByEmail: () => m.support_attempted_reply_by_email(),
     handBack: () => m.support_attempted_hand_back(),
     close: () => m.support_attempted_close(),
     fileAnswer: () => m.support_attempted_file(),
@@ -116,6 +117,7 @@
             <p class="text-xs text-muted-foreground">{TIER[c.tier]()} · {STATE[c.state]()}{c.area ? ` · ${c.area}` : ''}{c.mood ? ` · ${MOOD[c.mood]()}` : ''}</p>
             {#if c.identity?.name}<p class="text-xs text-muted-foreground">{m.support_identity({ name: c.identity.name })}</p>{/if}
             {#if c.email}<p class="text-xs text-muted-foreground">{m.support_visitor_email({ email: c.email })}</p>{/if}
+            {#if c.consentAt}<p class="text-xs text-muted-foreground">{m.support_visitor_consent({ when: when(c.consentAt) })}</p>{/if}
           </div>
           <div class="flex flex-wrap gap-2">
             {#if c.state === 'open' || c.state === 'waiting'}
@@ -170,6 +172,22 @@
           </form>
         {:else if c.state !== 'closed'}
           <p class="mt-4 text-xs text-muted-foreground">{m.support_take_over_hint()}</p>
+        {/if}
+
+        {#if c.state === 'waiting' && c.email}
+          <section class="mt-4 space-y-2 border-t border-border pt-4" data-testid="support-reply-by-email">
+            <h3 class="text-sm font-medium">{m.support_reply_by_email()}</h3>
+            {#if data.replyFrom}
+              <p class="text-xs text-muted-foreground">{m.support_reply_by_email_intro({ email: c.email })}</p>
+              <form method="post" action="?/replyByEmail" use:enhance class="space-y-2">
+                <input type="hidden" name="conversationId" value={c.id} />
+                <Textarea name="text" rows={4} required placeholder={m.support_reply_placeholder()} data-testid="support-email-text" />
+                <Button type="submit" size="sm" data-testid="support-email-send">{m.support_reply_by_email()}</Button>
+              </form>
+            {:else}
+              <p class="text-xs text-muted-foreground">{m.support_reply_by_email_no_sender()}</p>
+            {/if}
+          </section>
         {/if}
       {/if}
     </section>

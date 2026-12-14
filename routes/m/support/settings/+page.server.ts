@@ -1,5 +1,20 @@
 import type { Actions, PageServerLoad } from 'eigen-sdk/official/ui/types'
-import { act, field, lines, member, run, type DutyView, type KnowledgeView, type RulesView, type SiteView, type WhoView } from '../../../../page-server'
+import type { PageErrorReport, RegistryCall } from 'eigen-sdk/official'
+import {
+  act,
+  field,
+  lines,
+  listingFailed,
+  member,
+  run,
+  type BookingPageView,
+  type DutyView,
+  type KnowledgeView,
+  type RulesView,
+  type SenderView,
+  type SiteView,
+  type WhoView,
+} from '../../../../page-server'
 
 /**
  * /m/support/settings: duty, rules, websites (origins, secret, look) and knowledge sources. Every button
@@ -7,6 +22,15 @@ import { act, field, lines, member, run, type DutyView, type KnowledgeView, type
  * A site secret comes back from create / rotate / reveal only in this page's action result, never in
  * the load, so it is shown once to the person who asked.
  */
+
+/** A picker's choices for an admin; a failure (Calendar or Email off, a refusal) is shown at the picker, never hidden. */
+async function choices<T>(ctx: RegistryCall, attempted: string, tool: string): Promise<{ ok: true; value: T } | { ok: false; error: PageErrorReport }> {
+  try {
+    return { ok: true, value: await run<T>(ctx, tool, {}) }
+  } catch (err) {
+    return { ok: false, error: listingFailed(attempted, tool, err) }
+  }
+}
 
 export const load = (async ({ locals }) => {
   const { ctx, admin } = await member(locals)
@@ -17,7 +41,14 @@ export const load = (async ({ locals }) => {
     run<{ sites: SiteView[] }>(ctx, 'support.sites_list', {}),
     run<KnowledgeView>(ctx, 'support.knowledge_sources_get', {}),
   ])
-  return { admin, me: ctx.principal.id, duty, who, rules, sites: sites.sites, knowledge }
+  // The pickers' choices (admin tools): the owner's booking pages, the Email module's senders.
+  const [bookingPages, senders] = admin
+    ? await Promise.all([
+        choices<{ pages: BookingPageView[] }>(ctx, 'Listing the booking pages', 'support.booking_pages'),
+        choices<{ senders: SenderView[] }>(ctx, 'Listing the email senders', 'support.reply_senders'),
+      ])
+    : [null, null]
+  return { admin, me: ctx.principal.id, duty, who, rules, sites: sites.sites, knowledge, bookingPages, senders }
 }) satisfies PageServerLoad
 
 const int = (form: FormData, name: string): number => {
@@ -71,6 +102,7 @@ export const actions = {
       bookingPageId: orNull(field(form, 'bookingPageId')),
       docsUrl: orNull(field(form, 'docsUrl')),
       pickupMinutes: int(form, 'pickupMinutes'),
+      replyFrom: orNull(field(form, 'replyFrom')),
     }
     const out = await act('rules', 'Saving the rules', 'support.rules_set', input, ctx)
     return out.ok ? { action: 'rules' as const, ok: true as const } : out.failure

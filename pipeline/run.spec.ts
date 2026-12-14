@@ -196,28 +196,39 @@ describe('one visitor message', () => {
     expect(await botTexts(c)).toEqual(['Lo siento…'])
   })
 
-  it('sales interest: the booking link and an ask for an email; an email left later makes a contact', async () => {
+  it('sales interest: the booking link and an ask for an email (with the consent line); an email left after it is consent and makes a contact', async () => {
     answers = { 'support.message_intent': 'sales_interest' }
     const { c, m } = await chat({}, 'Can I get a demo?')
     await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
     expect(await botTexts(c)).toEqual(['You can book a call with us here: https://k.de/book/bp1', 'If you leave your email address here, we can get back to you.'])
     expect(contacts).toEqual([])
+    expect(await store.conversation(c.id)).toMatchObject({ emailAskedAt: NOW, consentAt: null })
+    expect(published.map((p) => p.e.type)).toContain('ask_email')
 
     const m2 = await store.addMessage({ conversationId: c.id, author: 'visitor', personId: null, text: 'Sure, it is Kim@Example.org', sources: [], decisionIds: [], answers: {}, at: NOW })
     await runVisitorMessage(d, { conversationId: c.id, messageId: m2.id, talkToPerson: false })
-    expect((await store.conversation(c.id))?.email).toBe('kim@example.org')
+    expect(await store.conversation(c.id)).toMatchObject({ email: 'kim@example.org', consentAt: NOW })
     expect(contacts).toEqual([{ name: 'kim@example.org', email: 'kim@example.org' }])
     await runVisitorMessage(d, { conversationId: c.id, messageId: m2.id, talkToPerson: false })
     expect(contacts).toHaveLength(1)
   })
 
-  it('spam/abuse: a short neutral reply, then the chat closes', async () => {
+  it('an email the bot never asked for is kept for replies, but no consent and no contact', async () => {
+    answers = { 'support.message_intent': 'question' }
+    const { c, m } = await chat({}, 'Reach me at kim@example.org')
+    await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
+    expect(await store.conversation(c.id)).toMatchObject({ email: 'kim@example.org', consentAt: null })
+    expect(contacts).toEqual([])
+  })
+
+  it('spam/abuse: a short neutral reply, then the chat closes and the visitor is refused for 24 h', async () => {
     answers = { 'support.message_intent': 'spam_abuse' }
     const { c, m } = await chat({}, 'buy cheap pills')
     await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
     expect(await store.conversation(c.id)).toMatchObject({ state: 'closed' })
     expect(published.map((p) => p.e.type)).toContain('closed')
     expect(await botTexts(c)).toHaveLength(1)
+    expect(await store.visitorBlockedUntil(c.visitorSession, NOW)).toEqual(new Date(NOW.getTime() + 24 * 3_600_000))
   })
 
   it('over the cost cap: the bot says so and stops answering', async () => {
@@ -250,14 +261,14 @@ describe('escalation (pro only)', () => {
     expect((await store.conversation(c.id))?.state).toBe('open')
   })
 
-  it('"Talk to a person": waiting, the person on duty is pushed, the visitor told; a contact is made', async () => {
+  it('"Talk to a person": waiting, the person on duty is pushed, the visitor told; a signed email alone is no consent, so no contact', async () => {
     const { c, m } = await chat(pro)
     await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: true })
     expect(await store.conversation(c.id)).toMatchObject({ state: 'waiting', escalatedAt: NOW })
     expect(pushed).toEqual([{ to: 'anna', title: 'Support: a customer needs a person' }])
     expect(emitted.find((e) => e.type === 'support.escalated')?.payload).toMatchObject({ reason: 'talk_to_person', notified: 'anna' })
     expect(await botTexts(c)).toEqual(['I’ve asked a person from our team to take over. They’ll join this chat shortly.'])
-    expect(contacts).toEqual([{ name: 'Kim', email: 'kim@example.org' }])
+    expect(contacts).toEqual([])
     expect(written).toEqual([])
   })
 

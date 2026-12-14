@@ -34,6 +34,8 @@ export const conversation = (siteId: string, over: Partial<Omit<Conversation, 'i
   lastMessageAt: AT,
   escalatedAt: null,
   closedAt: null,
+  emailAskedAt: null,
+  consentAt: null,
   ...over,
 })
 
@@ -153,13 +155,25 @@ export function describeSupportStore(name: string, fresh: () => Promise<SupportS
       const s = await fresh()
       expect(await s.rules()).toEqual(DEFAULT_RULES)
       expect(await s.knowledgeSources()).toEqual(DEFAULT_KNOWLEDGE)
-      const rules = { areas: ['billing', 'setup'], costCapCents: 20, retentionMonths: 6, bookingPageId: 'bp-1', docsUrl: 'https://k.de/docs', pickupMinutes: 3 }
+      const rules = { areas: ['billing', 'setup'], costCapCents: 20, retentionMonths: 6, bookingPageId: 'bp-1', docsUrl: 'https://k.de/docs', pickupMinutes: 3, replyFrom: 'help@k.de' }
       expect(await s.setRules(rules)).toEqual(rules)
       await s.setDuty('owner', [])
       expect(await s.rules()).toEqual(rules)
       const k = { websitePages: false, driveFolderId: 'f-1', wikiPages: ['pricing', 'faq'] }
       expect(await s.setKnowledgeSources(k)).toEqual(k)
       expect(await s.knowledgeSources()).toEqual(k)
+    })
+
+    it('blocked visitors: refused until the block ends; a later block extends it, an earlier one never shortens it', async () => {
+      const s = await fresh()
+      const hour = 3_600_000
+      expect(await s.visitorBlockedUntil('v1', AT)).toBeNull()
+      await s.blockVisitor('v1', new Date(AT.getTime() + 24 * hour))
+      expect(await s.visitorBlockedUntil('v1', AT)).toEqual(new Date(AT.getTime() + 24 * hour))
+      await s.blockVisitor('v1', new Date(AT.getTime() + hour))
+      expect(await s.visitorBlockedUntil('v1', AT)).toEqual(new Date(AT.getTime() + 24 * hour))
+      expect(await s.visitorBlockedUntil('v1', new Date(AT.getTime() + 24 * hour))).toBeNull()
+      expect(await s.visitorBlockedUntil('v2', AT)).toBeNull()
     })
 
     it('forgetMember: their duty goes, held chats wait for us again, their id stays only as former-member; twice is fine', async () => {

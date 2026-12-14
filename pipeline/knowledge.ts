@@ -58,13 +58,29 @@ async function syncKind(d: PipelineDeps, kind: KnowledgeKind, docs: SourceDoc[])
   return { indexed, removed }
 }
 
-/** Brings the index in line with the allowlist: new and changed sources embedded, dropped ones removed. Desk answers stay. */
+/**
+ * Brings the index in line with the allowlist: new and changed sources embedded, dropped ones removed.
+ * Desk answers stay. Each kind syncs on its own: one that fails (e.g. the website has no public domain
+ * to cite) loses its passages, so nothing is cited from a source that can't be read as it should be;
+ * the others still sync, and the failure is thrown at the end, loud.
+ */
 export async function refreshKnowledge(d: PipelineDeps, sources: KnowledgeSources): Promise<Record<'website' | 'drive' | 'wiki', { indexed: number; removed: number }>> {
-  return {
-    website: await syncKind(d, 'website', sources.websitePages ? await d.readSources.website() : []),
-    drive: await syncKind(d, 'drive', sources.driveFolderId ? await d.readSources.drive(sources.driveFolderId) : []),
-    wiki: await syncKind(d, 'wiki', sources.wikiPages.length ? await d.readSources.wiki(sources.wikiPages) : []),
+  const failures: string[] = []
+  const sync = async (kind: 'website' | 'drive' | 'wiki', read: () => Promise<SourceDoc[]>) => {
+    try {
+      return await syncKind(d, kind, await read())
+    } catch (err) {
+      failures.push(`${kind}: ${err instanceof Error ? err.message : String(err)}`)
+      return { indexed: 0, removed: await d.pipeline.pruneSources(kind, new Set()) }
+    }
   }
+  const out = {
+    website: await sync('website', async () => (sources.websitePages ? d.readSources.website() : [])),
+    drive: await sync('drive', async () => (sources.driveFolderId ? d.readSources.drive(sources.driveFolderId) : [])),
+    wiki: await sync('wiki', async () => (sources.wikiPages.length ? d.readSources.wiki(sources.wikiPages) : [])),
+  }
+  if (failures.length) throw new Error(`support knowledge refresh: ${failures.join('; ')}`)
+  return out
 }
 
 export type Passage = { ref: string; text: string; source: MessageSource }

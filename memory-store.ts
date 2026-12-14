@@ -28,6 +28,7 @@ export class InMemorySupportStore implements SupportStore {
   #rules: Rules | null = null
   #knowledge: KnowledgeSources | null = null
   #sites = new Map<string, Site>()
+  #blocked = new Map<string, Date>()
 
   async conversations(f: ConversationFilter): Promise<Conversation[]> {
     return [...this.#conversations.values()]
@@ -85,6 +86,16 @@ export class InMemorySupportStore implements SupportStore {
     if ((next.state === 'closed') !== (next.closedAt !== null)) throw new Error('A conversation has closedAt exactly while it is closed')
     this.#conversations.set(id, next)
     return structuredClone(next)
+  }
+
+  async blockVisitor(visitorSession: string, until: Date): Promise<void> {
+    const was = this.#blocked.get(visitorSession)
+    this.#blocked.set(visitorSession, new Date(Math.max(was?.getTime() ?? 0, until.getTime())))
+  }
+
+  async visitorBlockedUntil(visitorSession: string, now: Date): Promise<Date | null> {
+    const until = this.#blocked.get(visitorSession)
+    return until && until.getTime() > now.getTime() ? new Date(until) : null
   }
 
   async gaps(opts: { open: boolean }): Promise<Gap[]> {

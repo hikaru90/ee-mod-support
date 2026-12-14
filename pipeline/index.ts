@@ -4,7 +4,7 @@
  * after it stored the visitor's message.
  */
 import { pipelineDeps } from './live'
-import { runVisitorMessage } from './run'
+import { contactOnConsent, runVisitorMessage } from './run'
 
 export type VisitorMessageInput = {
   conversationId: string
@@ -28,3 +28,6 @@ const onVisitorMessage: OnVisitorMessage = async (input) => {
 }
 
 export default onVisitorMessage
+
+/** The visitor gave their email through the chat page's form, after the consent line: their contact is made (plan §2.4). */
+export const onVisitorConsent = async (conversationId: string): Promise<void> => contactOnConsent(await pipelineDeps(), conversationId)

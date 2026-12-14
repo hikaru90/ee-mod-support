@@ -4,6 +4,7 @@ import { definePublicSurface, sseResponse, type ModuleMember, type PublicRequest
 import { reachesPerson } from '../escalation'
 import type { Feed, VisitorEvent } from '../feed'
 import type { OnVisitorMessage } from '../pipeline'
+import type { BrandColors } from '../pipeline/live'
 import type { Conversation, Message, Site, SupportEvent, SupportStore } from '../types'
 import { renderChatPage } from './chat-page'
 import { readVisitorToken, verifyIdentity, visitorSessionOf, VISITOR_HEADER } from './identity'
@@ -17,7 +18,7 @@ import { visitorLocale } from './messages'
  *   POST /api/session?site=…        start/resume: issues the visitor token on first contact, returns the open chat
  *   POST /api/messages?site=…       a visitor message: stored, then the answering pipeline runs (not awaited)
  *   POST /api/person?site=…         "Talk to a person": pro only, 403 otherwise
- *   POST /api/email?site=…          the visitor leaves an email
+ *   POST /api/email?site=…          the visitor leaves an email, after the consent line (consent: true)
  *   GET  /api/events?site=…         server-sent events of the open chat (feed.ts)
  *   GET  /static/widget.js          the loader (client/widget.js)
  *
@@ -25,6 +26,7 @@ import { visitorLocale } from './messages'
  * visitor token travels in the `x-ee-visitor` header (the page streams events with fetch, not
  * EventSource, so the token never sits in a URL); the store keeps only its hash. The tier is fixed
  * when the conversation starts, from the signed identity verified then (identity.ts), never later.
+ * A visitor whose message Jev read as spam/abuse is refused (403, neutral) for ABUSE_BLOCK_HOURS (plan §4.3).
  */
 
 export type VisitorDeps = {
@@ -35,6 +37,10 @@ export type VisitorDeps = {
   members: () => Promise<ModuleMember[]>
   feed: Feed
   onVisitorMessage: OnVisitorMessage
+  /** The visitor gave their email after the consent line: their contact is made (pipeline, plan §2.4). */
+  onConsent: (conversationId: string) => Promise<void>
+  /** The active Brand visual set's colours, for a site whose style leaves them empty; null for none. */
+  brandColors: () => Promise<BrandColors | null>
   newVisitorToken: () => string
 }
 
@@ -63,7 +69,9 @@ async function readBody<T>(request: Request, schema: z.ZodType<T>): Promise<T | 
 const identityField = z.string().max(4096).nullable().optional()
 const sessionBody = z.object({ identity: identityField }).strict()
 const messageBody = z.object({ text: z.string().trim().min(1).max(MAX_TEXT), identity: identityField, language: z.string().max(35).nullable().optional() }).strict()
-const emailBody = z.object({ email: z.string().trim().max(320).pipe(z.email()) }).strict()
+// consent: the page sends it only from the form under the consent line (plan §2.4).
+const emailBody = z.object({ email: z.string().trim().max(320).pipe(z.email()), consent: z.literal(true) }).strict()
+const REFUSED = 'This chat is not available right now.'
 const LANG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/
 
 /** What the visitor sees of a message: never a person's id, Jev's answers or decision ids. */
@@ -78,7 +86,28 @@ function visitorMessageWire(m: Message, names: Record<string, string>) {
   }
 }
 
-const conversationView = (c: Conversation) => ({ state: c.state, tier: c.tier, email: c.email, canTalkToPerson: reachesPerson(c.tier) && c.state !== 'closed' })
+/**
+ * What the visitor's page needs of their chat, also on resume: the state, whether the bot asked for an
+ * email still missing (the form with the consent line shows), and who holds it (the "<name> joined" note).
+ */
+const conversationView = (c: Conversation, names: Record<string, string> = {}) => ({
+  state: c.state,
+  tier: c.tier,
+  email: c.email,
+  canTalkToPerson: reachesPerson(c.tier) && c.state !== 'closed',
+  emailAsked: c.emailAskedAt !== null && c.email === null,
+  consented: c.consentAt !== null,
+  personName: c.state === 'with_person' && c.holderId ? (names[c.holderId] ?? null) : null,
+})
+
+/** The site's colours: its own where set, else the active Brand visual set's (resolved per request, so a brand change shows at once). */
+async function lookOf(d: VisitorDeps, site: Site): Promise<Site> {
+  const s = site.style
+  if (s.accentColor && s.backgroundColor && s.textColor) return site
+  const brand = await d.brandColors()
+  if (!brand) return site
+  return { ...site, style: { ...s, accentColor: s.accentColor ?? brand.accent, backgroundColor: s.backgroundColor ?? brand.background, textColor: s.textColor ?? brand.text } }
+}
 
 export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): PublicSurface {
   async function siteOf(url: URL): Promise<Site | null> {
@@ -87,17 +116,22 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
     return (await deps()).store.site(id)
   }
 
-  /** The site and visitor every API call needs; a Response when one is missing. */
+  /** The site and visitor every API call needs; a Response when one is missing or the visitor is refused. */
   async function visitorCall(event: PublicRequestEvent): Promise<{ d: VisitorDeps; site: Site; token: string } | Response> {
     const site = await siteOf(event.url)
     if (!site) return fail(404, 'No such site.')
     const token = event.visitor.visitorToken
     if (!token) return fail(401, 'Start a session first (POST /api/session).')
-    return { d: await deps(), site, token }
+    const d = await deps()
+    if (await refused(d, token)) return fail(403, REFUSED)
+    return { d, site, token }
   }
 
-  async function namesOf(d: VisitorDeps, messages: Message[]): Promise<Record<string, string>> {
-    if (!messages.some((m) => m.author === 'person')) return {}
+  /** Whether the visitor is refused after spam/abuse (stored, plan §4.3). */
+  const refused = async (d: VisitorDeps, token: string) => (await d.store.visitorBlockedUntil(visitorSessionOf(token), d.now())) !== null
+
+  async function namesOf(d: VisitorDeps, messages: Message[], c: Conversation | null = null): Promise<Record<string, string>> {
+    if (!messages.some((m) => m.author === 'person') && !(c?.state === 'with_person' && c.holderId)) return {}
     return Object.fromEntries((await d.members()).map((m) => [m.id, m.name]))
   }
 
@@ -128,7 +162,7 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
             const d = await deps()
             const rules = await d.store.rules()
             const nonce = randomBytes(18).toString('base64')
-            const html = renderChatPage({ site, locale: visitorLocale(url.searchParams.get('lang')), retentionMonths: rules.retentionMonths, nonce })
+            const html = renderChatPage({ site: await lookOf(d, site), locale: visitorLocale(url.searchParams.get('lang')), retentionMonths: rules.retentionMonths, nonce })
             return new Response(html, {
               headers: {
                 'content-type': 'text/html; charset=utf-8',
@@ -145,9 +179,9 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
         kind: 'endpoint',
         handlers: {
           GET: async ({ url }) => {
-            const site = await siteOf(url)
-            if (!site) return fail(404, 'No such site.')
-            const s = site.style
+            const found = await siteOf(url)
+            if (!found) return fail(404, 'No such site.')
+            const s = (await lookOf(await deps(), found)).style
             return json(200, { position: s.position, launcherIcon: s.launcherIcon, accentColor: s.accentColor, radius: s.radius, botName: s.botName })
           },
         },
@@ -162,6 +196,7 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
             const body = await readBody(event.request, sessionBody)
             if (body instanceof Response) return body
             const d = await deps()
+            if (event.visitor.visitorToken && (await refused(d, event.visitor.visitorToken))) return fail(403, REFUSED)
             const token = event.visitor.visitorToken ?? d.newVisitorToken()
             const c = await d.store.openConversationOf(site.id, visitorSessionOf(token))
             const headers = { [VISITOR_HEADER]: token }
@@ -171,8 +206,9 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
               return json(200, { visitorToken: token, conversation: null, canTalkToPerson: reachesPerson(tier), messages: [] }, headers)
             }
             const messages = await d.store.messages(c.id)
-            const names = await namesOf(d, messages)
-            return json(200, { visitorToken: token, conversation: conversationView(c), canTalkToPerson: conversationView(c).canTalkToPerson, messages: messages.map((m) => visitorMessageWire(m, names)) }, headers)
+            const names = await namesOf(d, messages, c)
+            const view = conversationView(c, names)
+            return json(200, { visitorToken: token, conversation: view, canTalkToPerson: view.canTalkToPerson, messages: messages.map((m) => visitorMessageWire(m, names)) }, headers)
           },
         },
       },
@@ -207,13 +243,16 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
                 lastMessageAt: at,
                 escalatedAt: null,
                 closedAt: null,
+                emailAskedAt: null,
+                consentAt: null,
               })
               await d.emit('support.conversation_started', { conversationId: c.id, siteId: site.id, tier })
             }
             const m = await d.store.addMessage({ conversationId: c.id, author: 'visitor', personId: null, text: body.text, sources: [], decisionIds: [], answers: {}, at })
             c = await d.store.updateConversation(c.id, { lastMessageAt: at })
             runPipeline(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
-            return json(201, { message: visitorMessageWire(m, {}), conversation: conversationView(c), canTalkToPerson: conversationView(c).canTalkToPerson })
+            const view = conversationView(c, await namesOf(d, [], c))
+            return json(201, { message: visitorMessageWire(m, {}), conversation: view, canTalkToPerson: view.canTalkToPerson })
           },
         },
       },
@@ -248,8 +287,12 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
             if (body instanceof Response) return body
             const c = await d.store.openConversationOf(site.id, visitorSessionOf(token))
             if (!c) return fail(409, 'Write a message first.')
-            const next = await d.store.updateConversation(c.id, { email: body.email })
-            return json(200, { conversation: conversationView(next) })
+            const next = await d.store.updateConversation(c.id, { email: body.email, consentAt: c.consentAt ?? d.now() })
+            // The contact is made off the request (only when the bot had asked, pipeline/run.ts contactOnConsent).
+            void Promise.resolve()
+              .then(() => d.onConsent(next.id))
+              .catch((err) => console.error(`support: making the contact failed for conversation ${next.id}`, err))
+            return json(200, { conversation: conversationView(next, await namesOf(d, [], next)) })
           },
         },
       },

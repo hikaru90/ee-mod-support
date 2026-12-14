@@ -67,6 +67,7 @@ export type ConversationView = {
   lastMessageAt: string
   escalatedAt: string | null
   closedAt: string | null
+  consentAt: string | null
 }
 export type MessageView = {
   id: string
@@ -99,5 +100,15 @@ export type DutyView = {
   members: Array<{ id: string; name: string }>
 }
 export type WhoView = { onDuty: { personId: string; via: 'override' | 'slot'; until: string } | null; fallback: string | null; nextAt: string | null; people: Record<string, string> }
-export type RulesView = { areas: string[]; costCapCents: number; retentionMonths: number; bookingPageId: string | null; docsUrl: string | null; pickupMinutes: number }
+export type RulesView = {
+  areas: string[]
+  costCapCents: number
+  retentionMonths: number
+  bookingPageId: string | null
+  docsUrl: string | null
+  pickupMinutes: number
+  replyFrom: string | null
+}
+export type BookingPageView = { id: string; title: string; active: boolean; url: string }
+export type SenderView = { address: string; displayName: string | null; isDefault: boolean }
 export type KnowledgeView = { websitePages: boolean; driveFolderId: string | null; wikiPages: string[] }

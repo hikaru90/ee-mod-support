@@ -37,6 +37,9 @@ export const SUPPORT_TOOL_NAMES = [
   'support.knowledge_sources_set',
   'support.rules_get',
   'support.rules_set',
+  'support.reply_by_email',
+  'support.booking_pages',
+  'support.reply_senders',
 ] as const
 export type SupportToolName = (typeof SUPPORT_TOOL_NAMES)[number]
 
@@ -98,6 +101,10 @@ export type Conversation = {
   lastMessageAt: Date
   escalatedAt: Date | null
   closedAt: Date | null
+  /** When the bot asked for an email (the chat page then shows the consent line with the email form), null before. */
+  emailAskedAt: Date | null
+  /** When the visitor gave their email after seeing the consent line (plan §2.4); a contact is made only with it. */
+  consentAt: Date | null
 }
 
 /** A source an AI answer rests on (a website page, a Drive file, a wiki page, a desk answer a person filed). */
@@ -165,6 +172,8 @@ export type Rules = {
   docsUrl: string | null
   /** Minutes the person on duty has to take over before the default person is told. */
   pickupMinutes: number
+  /** The support mailbox a person's email reply goes out from: one of the Email module's senders (email.sender_list), null for none. */
+  replyFrom: string | null
 }
 
 // ── Sites, style, knowledge (plan §3.1, §3.5, §4.1) ────────────────────────────────────────────
@@ -239,7 +248,15 @@ export type SupportStore = {
   addConversation(c: Omit<Conversation, 'id'>): Promise<Conversation>
   addMessage(m: Omit<Message, 'id'>): Promise<Message>
   /** Changes state/holder/escalatedAt/closedAt and the latest classification fields. */
-  updateConversation(id: string, patch: Partial<Pick<Conversation, 'state' | 'holderId' | 'escalatedAt' | 'closedAt' | 'area' | 'mood' | 'email' | 'lastMessageAt'>>): Promise<Conversation>
+  updateConversation(
+    id: string,
+    patch: Partial<Pick<Conversation, 'state' | 'holderId' | 'escalatedAt' | 'closedAt' | 'area' | 'mood' | 'email' | 'lastMessageAt' | 'emailAskedAt' | 'consentAt'>>,
+  ): Promise<Conversation>
+  // abuse (plan §4.3)
+  /** Refuses a visitor (by the hashed session) on the public endpoints until `until`; a later block extends it. */
+  blockVisitor(visitorSession: string, until: Date): Promise<void>
+  /** Until when a visitor is refused, or null when they are not (a block that ended counts as none). */
+  visitorBlockedUntil(visitorSession: string, now: Date): Promise<Date | null>
   // gaps
   gaps(opts: { open: boolean }): Promise<Gap[]>
   gap(id: string): Promise<Gap | null>
@@ -283,7 +300,11 @@ export const DEFAULT_RULES: Rules = {
   bookingPageId: null,
   docsUrl: null,
   pickupMinutes: 5,
+  replyFrom: null,
 }
+
+/** How long a visitor whose message Jev read as spam/abuse is refused (plan §4.3). */
+export const ABUSE_BLOCK_HOURS = 24
 
 export const DEFAULT_KNOWLEDGE: KnowledgeSources = { websitePages: true, driveFolderId: null, wikiPages: [] }
 

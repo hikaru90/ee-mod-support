@@ -9,6 +9,8 @@ export type VisitorEvent =
   | { type: 'person_joined'; name: string }
   | { type: 'person_left' }
   | { type: 'closed' }
+  /** The bot asked for an email: the page shows the email form with the consent line (plan §2.4). */
+  | { type: 'ask_email' }
 
 export type Feed = {
   publish(conversationId: string, event: VisitorEvent): Promise<void>

@@ -12,7 +12,7 @@ import {
 } from '../decision-kinds'
 import { askNeedsPerson, shouldEscalate, type Escalation } from '../escalation'
 import type { ModuleDecisionResult } from 'eigen-sdk/official'
-import type { Conversation, Message, MessageSource, Mood } from '../types'
+import { ABUSE_BLOCK_HOURS, type Conversation, type Message, type MessageSource, type Mood } from '../types'
 import type { PipelineDeps } from './deps'
 import { escalate } from './escalate'
 import { searchKnowledge, type Passage } from './knowledge'
@@ -73,10 +73,15 @@ export async function runVisitorMessage(d: PipelineDeps, input: VisitorMessageIn
       return true
     })
 
-  // An email the visitor left goes on the conversation (support.ask_email).
+  // An email the visitor left goes on the conversation (support.ask_email). Written after the bot asked
+  // for it, the visitor saw the consent line with the ask (plan §2.4): that is their consent.
   let conv = conv0
   const left = emailIn(msg.text)
   if (left && !conv.email) conv = await d.store.updateConversation(conv.id, { email: left })
+  if (left && conv.email === left && !conv.consentAt && conv.emailAskedAt && conv.emailAskedAt.getTime() <= msg.at.getTime()) {
+    conv = await d.store.updateConversation(conv.id, { consentAt: msg.at })
+    await contactOnConsent(d, conv.id)
+  }
 
   // A person holds it, it waits for one, or it is closed: the bot stays quiet.
   if (conv.state !== 'open') return
@@ -130,6 +135,11 @@ async function answer(d: PipelineDeps, conv: Conversation, msg: Message, base: M
       await d.emit('support.closed', { conversationId: conv.id, by: 'bot', tier: conv.tier })
       return true
     })
+    // ... and the visitor is refused on the public endpoints for a while (stored, not in memory).
+    await once('block', async () => {
+      await d.store.blockVisitor(conv.visitorSession, new Date(d.now().getTime() + ABUSE_BLOCK_HOURS * 3_600_000))
+      return true
+    })
     return
   }
 
@@ -174,7 +184,10 @@ async function answer(d: PipelineDeps, conv: Conversation, msg: Message, base: M
       const link = await once('booking_link', () => d.bookingLink(rules.bookingPageId as string))
       await say(d, conv, msg, once, 'reply:booking', 'bookingOffer', link)
     }
-    if (!conv.email) await say(d, conv, msg, once, 'reply:ask_email', 'askEmail')
+    if (!conv.email) {
+      await say(d, conv, msg, once, 'reply:ask_email', 'askEmail')
+      await askedEmail(d, conv, once)
+    }
     await maybeContact(d, conv, 'sales interest in the website support chat')
     if (written) return
   } else {
@@ -194,15 +207,43 @@ async function escalated(d: PipelineDeps, conv: Conversation, msg: Message, once
   const out = await once('escalate', () => escalate(d, conv, rule.reason))
   if (out.visitorNotice === 'waiting') await say(d, conv, msg, once, 'reply:waiting', 'waiting')
   else if (out.visitorNotice === 'by_email') await say(d, conv, msg, once, 'reply:by_email', 'byEmail', out.nextAtText)
-  else await say(d, conv, msg, once, 'reply:ask_email_person', 'askEmailForPerson')
+  else {
+    await say(d, conv, msg, once, 'reply:ask_email_person', 'askEmailForPerson')
+    await askedEmail(d, conv, once)
+  }
   // An escalated chat is a ticket: with an email, the visitor becomes a contact.
   await maybeContact(d, (await d.store.conversation(conv.id)) ?? conv, 'opened a support ticket in the website chat')
 }
 
-/** Creates the visitor's contact once per conversation, when they left an email (plan §2.4). */
+/** The bot asked for an email: noted on the conversation and the visitor's page shows the consent line with the form. */
+async function askedEmail(d: PipelineDeps, conv: Conversation, once: Once): Promise<void> {
+  await once('email_asked', async () => {
+    const now = await d.store.conversation(conv.id)
+    if (now && !now.emailAskedAt) await d.store.updateConversation(conv.id, { emailAskedAt: d.now() })
+    await d.publish(conv.id, { type: 'ask_email' })
+    return true
+  })
+}
+
+/**
+ * The visitor just consented: the contact is made now. The bot asks for an email only on sales interest
+ * or an escalation (a ticket), so consent means one of them; escalatedAt tells which.
+ */
+export async function contactOnConsent(d: PipelineDeps, conversationId: string): Promise<void> {
+  const conv = await d.store.conversation(conversationId)
+  if (!conv) throw new Error(`support: no conversation ${conversationId}`)
+  // An email the visitor volunteered without the bot asking is kept for replies, not made a contact.
+  if (!conv.emailAskedAt) return
+  await maybeContact(d, conv, conv.escalatedAt ? 'opened a support ticket in the website chat' : 'sales interest in the website support chat')
+}
+
+/**
+ * Creates the visitor's contact once per conversation, only when they gave their email after seeing the
+ * consent line (consentAt, plan §2.4); a signed identity's email alone is no consent.
+ */
 async function maybeContact(d: PipelineDeps, conv: Conversation, why: string): Promise<void> {
-  const email = conv.email ?? conv.identity?.email ?? null
-  if (!email) return
+  const email = conv.email
+  if (!email || !conv.consentAt) return
   const key = `contact:${conv.id}`
   if (await d.pipeline.choreRanAt(key)) return
   await d.createContact({ name: conv.identity?.name ?? email, email, why })

@@ -21,6 +21,7 @@ let filed: Array<{ by: string; input: unknown }>
 let tools: Map<string, ToolDescriptor>
 let n: number
 let fed: Array<{ conversationId: string; event: VisitorEvent }>
+let mails: Array<{ by: string; mail: unknown }>
 
 beforeEach(() => {
   store = new InMemorySupportStore()
@@ -28,6 +29,7 @@ beforeEach(() => {
   filed = []
   n = 0
   fed = []
+  mails = []
   const feed = createMemoryFeed()
   const deps: SupportDeps = {
     now: () => NOW,
@@ -51,6 +53,12 @@ beforeEach(() => {
       filed.push({ by: ctx.principal.id, input })
       return { id: 'desk-1' }
     },
+    bookingPages: async () => [
+      { id: 'bp-owner', title: 'Intro call', active: true, url: 'https://os.k.de/book/intro' },
+      { id: 'bp-off', title: 'Old call', active: false, url: 'https://os.k.de/book/old' },
+    ],
+    senders: async () => [{ address: 'help@k.de', displayName: 'K Support', isDefault: false }],
+    sendMail: async (ctx, mail) => void mails.push({ by: ctx.principal.id, mail }),
   }
   tools = new Map(createSupportTools(async () => deps).map((t) => [t.name, t]))
 })
@@ -261,5 +269,39 @@ describe('originOf', () => {
     expect(originOf('https://k.de:8443')).toBe('https://k.de:8443')
     expect(() => originOf('k.de')).toThrow(/not an origin/)
     expect(() => originOf('https://k.de/?x=1')).toThrow(/more than an origin/)
+  })
+})
+
+describe('reply by email (plan §3.3)', () => {
+  it('answers a waiting chat to the visitor’s email from the rules’ sender, stores it as the person’s and shows it in the chat', async () => {
+    await run('support.rules_set', ADA, { replyFrom: 'help@k.de' })
+    const c = await seeded({ state: 'waiting', email: 'kim@example.org', language: 'de' })
+    const out = await run('support.reply_by_email', ANNA, { conversationId: c.id, text: 'Wir schauen es uns an.' })
+    expect(out).toMatchObject({ sentTo: 'kim@example.org', from: 'help@k.de', message: { author: 'person', personId: 'anna', text: 'Wir schauen es uns an.' } })
+    expect(mails).toEqual([{ by: 'anna', mail: expect.objectContaining({ to: 'kim@example.org', from: 'help@k.de', replyTo: 'help@k.de', subject: expect.stringMatching(/^Dein Chat mit /) }) }])
+    expect(fed.at(-1)?.event).toMatchObject({ type: 'message', author: 'person', authorName: 'Anna' })
+  })
+
+  it('refused without a sender, without an email, or for a chat that is not waiting; nothing is stored', async () => {
+    const c = await seeded({ state: 'waiting', email: 'kim@example.org' })
+    await refused(run('support.reply_by_email', ANNA, { conversationId: c.id, text: 'x' }), 'invalid_input', /sender/)
+    await run('support.rules_set', ADA, { replyFrom: 'help@k.de' })
+    const noMail = await store.addConversation(conversation('s', { state: 'waiting', email: null }))
+    await refused(run('support.reply_by_email', ANNA, { conversationId: noMail.id, text: 'x' }), 'data_conflict', /no email/)
+    const open = await store.addConversation(conversation('s', { state: 'open', email: 'kim@example.org' }))
+    await refused(run('support.reply_by_email', ANNA, { conversationId: open.id, text: 'x' }), 'data_conflict')
+    expect(mails).toEqual([])
+    expect(await store.messages(c.id)).toEqual([])
+  })
+})
+
+describe('rules: the booking page and the reply sender are picked from what exists', () => {
+  it('the booking page must be one of the owner’s and switched on; the sender one of the Email module’s', async () => {
+    expect(await run('support.booking_pages', ADA, {})).toEqual({ pages: expect.arrayContaining([expect.objectContaining({ id: 'bp-owner' })]) })
+    expect(await run('support.reply_senders', ADA, {})).toEqual({ senders: [{ address: 'help@k.de', displayName: 'K Support', isDefault: false }] })
+    await refused(run('support.rules_set', ADA, { bookingPageId: 'bp-someone-else' }), 'invalid_input', /owner/)
+    await refused(run('support.rules_set', ADA, { bookingPageId: 'bp-off' }), 'invalid_input', /switched off/)
+    await refused(run('support.rules_set', ADA, { replyFrom: 'other@k.de' }), 'invalid_input', /senders/)
+    expect(await run('support.rules_set', ADA, { bookingPageId: 'bp-owner', replyFrom: 'help@k.de' })).toMatchObject({ bookingPageId: 'bp-owner', replyFrom: 'help@k.de' })
   })
 })
