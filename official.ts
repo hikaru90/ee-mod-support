@@ -2,10 +2,10 @@
 // modules-dist/support/<version>/ and loaded by the core's module host. Its tables are its own
 // (migrations/, schema mod_support, reached through ctx.data.db()); site secrets are sealed by the
 // host (secretsOf(ctx)). It imports only the SDK. Its pages /m/support and /m/support/settings are
-// routes/, clients of its tools. No background work yet: the visitor side (widget, answering,
-// escalation pushes, retention) comes with the core's visitor surface (plan §7).
+// routes/, clients of its tools. The visitor side is public/ (endpoints + chat page) and client/widget.js.
 import { defineOfficialModule, type OfficialModuleContext } from 'eigen-sdk/official'
-import { bindSupport, supportDeps } from './live'
+import { bindSupport, supportDeps, visitorDeps } from './live'
+import { createSupportPublicSurface } from './public/surface'
 import { supportManifest } from './manifest'
 import { createSupportTools } from './tools'
 
@@ -14,6 +14,11 @@ export default defineOfficialModule({
   tools: (ctx: OfficialModuleContext) => {
     bindSupport(ctx)
     return createSupportTools(supportDeps)
+  },
+  // The visitor side (plan §3.1, coreApi 1.1): the widget's chat page and endpoints under /pub/support.
+  publicSurface: (ctx: OfficialModuleContext) => {
+    bindSupport(ctx)
+    return createSupportPublicSurface(visitorDeps)
   },
   lifecycle: {
     // A member left: their duty goes, chats they held wait for us again, their id elsewhere becomes

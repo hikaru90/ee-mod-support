@@ -12,8 +12,17 @@ gaps), settings (`/m/support/settings`: duty, rules, websites with allowed origi
 knowledge sources), every action as a `support.*` registry tool, the module's tables, the duty and
 escalation rules, and the Jev decision kinds.
 
-Not yet: the visitor side (widget, public endpoints, the answering pipeline, escalation pushes,
-retention). It needs the core's public visitor surface (plan §7).
+The visitor side: the widget loader (`client/widget.js`, served at `/pub/support/static/widget.js`)
+and the public chat page + endpoints under `/pub/support/…` (`public/`, coreApi 1.1). On a site:
+
+```html
+<script src="https://<instance>/pub/support/static/widget.js" data-site="site_…" data-identity="<signed token, optional>" async></script>
+```
+
+`data-identity` is `<base64url(JSON {userId, email, name, tier: "user"|"pro", exp})>.<base64url(HMAC-SHA256(site secret, first part))>`
+(`public/identity.ts` `signIdentity`); anything that doesn't verify is the anonymous `visitor` tier.
+
+Not yet: the answering pipeline (`pipeline/`), escalation pushes, retention.
 
 ## Layout
 
@@ -28,6 +37,7 @@ retention). It needs the core's public visitor surface (plan §7).
 | `db-store.ts`, `memory-store.ts`, `store-contract.ts` | storage over `mod_support` and in memory, one contract spec for both |
 | `migrations/` | the module's own schema |
 | `routes/`, `page-server.ts`, `messages.ts` | the pages (clients of the tools) and their copy (en, de) |
+| `public/`, `client/widget.js`, `feed.ts` | the visitor surface (chat page, endpoints, signed identity, visitor token), the loader, live updates |
 | `published/shell.ts` | route, icon, blurb and events for the core's shell |
 | `vendor/eigen-sdk/` | the SDK, copied from the core (`.sdk-commit`) |
 

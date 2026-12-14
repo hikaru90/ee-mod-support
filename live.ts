@@ -1,4 +1,8 @@
 import type { SupportDeps } from './tools'
+import type { VisitorDeps } from './public/surface'
+import { newVisitorToken } from './public/identity'
+// The pipeline stream implements the default export (pipeline/index.ts, the agreed interface).
+import onVisitorMessage from './pipeline'
 import { randomBytes } from 'node:crypto'
 import { secretsOf, type OfficialModuleContext } from 'eigen-sdk/official'
 import { PgSupportStore } from './db-store'
@@ -42,4 +46,10 @@ export async function supportDeps(): Promise<SupportDeps> {
     feed: supportFeed,
     fileToWiki: (call, input) => ctx.registry.execute('brain.wiki_file_answer', input, { principal: call.principal, requestId: call.requestId }),
   }
+}
+
+/** The public visitor surface's wiring (public/surface.ts): the same store, seal and feed, no registry. */
+export async function visitorDeps(): Promise<VisitorDeps> {
+  const d = await supportDeps()
+  return { now: d.now, store: d.store, emit: d.emit, openSecret: d.openSecret, members: d.members, feed: d.feed, onVisitorMessage, newVisitorToken }
 }
