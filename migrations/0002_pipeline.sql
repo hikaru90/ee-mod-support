@@ -1,6 +1,7 @@
 -- Support module: the answering pipeline's tables (plan/phase-support.md §2, §3.2–3.4, §4.1).
--- Add-only. Runs as the module role with search_path = mod_support; pgvector's type lives in the
--- company schema, so it is qualified (public.vector).
+-- Add-only. Runs as the module role with search_path = mod_support. The module role has no usage on
+-- the company schema (core migration 0256), so pgvector's type is out of reach: embeddings are plain
+-- float8[] and the nearest chunks are ranked in the module (a company's support knowledge is small).
 
 -- The searchable support knowledge: chunks of the allowlisted sources (website pages, the one Drive
 -- folder, wiki pages marked for customers) and the desk answers. Nothing else is ever indexed.
@@ -15,7 +16,7 @@ CREATE TABLE "knowledge_chunk" (
 	"text" text NOT NULL,
 	-- sha256 of the source's whole text when indexed: an unchanged source is not embedded again.
 	"source_hash" text NOT NULL,
-	"embedding" public.vector NOT NULL,
+	"embedding" float8[] NOT NULL CHECK (cardinality("embedding") > 0),
 	"indexed_at" timestamp with time zone NOT NULL,
 	UNIQUE ("kind", "ref", "seq")
 );

@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import postgres from 'postgres'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PgSupportStore } from './db-store'
-import { describeSupportStore } from './store-contract'
+import { PgPipelineStore } from './pipeline/store'
+import { conversation, describeSupportStore, site } from './store-contract'
 
 /**
  * The Postgres SupportStore on a real Postgres (the core's test DB, :5433), AS THE MODULE ROLE
@@ -81,11 +82,69 @@ describe.skipIf(!url)('Support store (Postgres, module role)', () => {
   })
 
   it('runs every migration as the module role inside its own schema, which holds its tables', async () => {
-    expect(applied).toEqual(['0001_init'])
+    expect(applied).toEqual(journal.entries.map((e: { tag: string }) => e.tag))
     const [who] = await sql`SELECT current_user AS u, current_schema() AS s`
     expect(who).toEqual({ u: ROLE, s: ROLE })
     const tables = await owner`SELECT table_name FROM information_schema.tables WHERE table_schema = ${ROLE} ORDER BY table_name`
-    expect(tables.map((r) => r.table_name)).toEqual(['conversation', 'duty_override', 'duty_slot', 'gap', 'knowledge_source', 'message', 'rules', 'site'])
+    expect(tables.map((r) => r.table_name)).toEqual(expect.arrayContaining(['conversation', 'desk_answer', 'duty_override', 'duty_slot', 'gap', 'knowledge_chunk', 'knowledge_source', 'message', 'pipeline_step', 'rules', 'site']))
+    // Nothing of the company schema: the module role has no usage on public (core migration 0256).
+    const [{ usage }] = await sql`SELECT has_schema_privilege('public', 'USAGE') AS usage`
+    expect(usage).toBe(false)
+  })
+
+  it('pipeline store on Postgres: knowledge chunks ranked by cosine, steps once, queue, cost, notices, chores, retention', async () => {
+    const AT = new Date('2026-12-14T10:00:00.000Z')
+    const support = new PgSupportStore(sql)
+    const p = new PgPipelineStore(sql)
+    await sql`TRUNCATE site, conversation, message, gap, knowledge_chunk, desk_answer CASCADE`
+
+    await p.replaceSource('website', 'pricing', 'h1', [
+      { seq: 0, title: 'Pricing', url: 'https://k.de/pricing', text: 'Pro costs 30 euro', embedding: [1, 0, 0] },
+      { seq: 1, title: 'Pricing', url: 'https://k.de/pricing', text: 'Free is free', embedding: [0, 1, 0] },
+    ], AT)
+    await p.replaceSource('desk', 'd1', 'h2', [{ seq: 0, title: 'Refunds', url: null, text: 'Refunds within 14 days', embedding: [0, 0, 1] }], AT)
+    expect([...(await p.indexedHashes('website')).entries()]).toEqual([['pricing', 'h1']])
+    const near = await p.nearest([0.9, 0.1, 0], 2)
+    expect(near.map((c) => c.text)).toEqual(['Pro costs 30 euro', 'Free is free'])
+    expect(near[0].distance).toBeLessThan(near[1].distance)
+    await p.replaceSource('website', 'pricing', 'h3', [{ seq: 0, title: 'Pricing', url: null, text: 'new', embedding: [1, 1, 0] }], AT)
+    expect((await p.nearest([1, 1, 0], 5)).filter((c) => c.kind === 'website').map((c) => c.text)).toEqual(['new'])
+    expect(await p.pruneSources('website', new Set())).toBe(1)
+    await expect(p.replaceSource('wiki', 'x', 'h', [{ seq: 0, title: 't', url: null, text: 't', embedding: [] }], AT)).rejects.toThrow(/non-empty/)
+
+    const desk = await p.addDeskAnswer({ question: 'q', answer: 'a', filedBy: 'anna', gapId: null, filedAt: AT })
+    expect(desk.id).toMatch(/[0-9a-f-]{36}/)
+
+    await support.addSite(site('s'))
+    const c = await support.addConversation(conversation('s'))
+    const m = await support.addMessage({ conversationId: c.id, author: 'visitor', personId: null, text: 'hi', sources: [], decisionIds: [], answers: {}, at: AT })
+    expect(await p.step(m.id, 'understand')).toBeNull()
+    expect(await p.recordStep(m.id, 'understand', { intent: 'question' }, AT)).toEqual({ intent: 'question' })
+    expect(await p.recordStep(m.id, 'understand', { intent: 'other' }, AT)).toEqual({ intent: 'question' })
+    await p.setMessageAnswers(m.id, { 'support.mood': 'calm' })
+
+    await p.queue({ messageId: m.id, conversationId: c.id, talkToPerson: false, queuedAt: AT })
+    expect((await p.pending(new Date(AT.getTime() + 1000), 10)).map((x) => x.messageId)).toEqual([m.id])
+    await p.attempt(m.id)
+    expect((await p.pending(new Date(AT.getTime() + 1000), 10))[0].attempts).toBe(1)
+    await p.done(m.id)
+    expect(await p.pending(new Date(AT.getTime() + 1000), 10)).toEqual([])
+
+    expect(await p.costUsd(c.id)).toBe(0)
+    expect(await p.addCostUsd(c.id, 0.25)).toBeCloseTo(0.25)
+    expect(await p.addCostUsd(c.id, 0.5)).toBeCloseTo(0.75)
+
+    expect(await p.recordNotice(c.id, AT, 'on_duty', 'anna', AT)).toBe(true)
+    expect(await p.recordNotice(c.id, AT, 'on_duty', 'anna', AT)).toBe(false)
+    expect(await p.notices(c.id, AT)).toEqual(['on_duty'])
+
+    expect(await p.choreRanAt('retention')).toBeNull()
+    await p.choreRan('retention', AT)
+    expect(await p.choreRanAt('retention')).toEqual(AT)
+
+    await p.forgetMember('anna')
+    expect(await p.deleteConversationsBefore(new Date(AT.getTime() + 1000))).toBe(1)
+    expect(await support.messages(c.id)).toEqual([])
   })
 
   describeSupportStore('Postgres', async () => {

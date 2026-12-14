@@ -44,6 +44,8 @@ CREATE INDEX "conversation_session" ON "conversation" ("site_id", "visitor_sessi
 --> statement-breakpoint
 CREATE TABLE "message" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+	-- Insertion order: two messages of one pipeline run share `at` (the booking link, then the email ask).
+	"seq" bigint GENERATED ALWAYS AS IDENTITY,
 	"conversation_id" uuid NOT NULL REFERENCES "conversation" ("id") ON DELETE CASCADE,
 	"author" text NOT NULL CHECK ("author" IN ('visitor', 'bot', 'person')),
 	"person_id" text,

@@ -162,7 +162,7 @@ export class PgSupportStore implements SupportStore {
   async messages(conversationId: string): Promise<Message[]> {
     const rows = await this.sql<MessageRow[]>`
       SELECT id::text, conversation_id::text, author, person_id, text, sources, decision_ids, answers, at
-      FROM message WHERE conversation_id::text = ${conversationId} ORDER BY at, id`
+      FROM message WHERE conversation_id::text = ${conversationId} ORDER BY at, seq`
     return rows.map(toMessage)
   }
 

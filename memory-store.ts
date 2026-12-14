@@ -59,7 +59,8 @@ export class InMemorySupportStore implements SupportStore {
   async messages(conversationId: string): Promise<Message[]> {
     return this.#messages
       .filter((m) => m.conversationId === conversationId)
-      .sort((a, b) => a.at.getTime() - b.at.getTime() || a.id.localeCompare(b.id))
+      // Stable sort: messages with the same time stay in insertion order (the DB's seq).
+      .sort((a, b) => a.at.getTime() - b.at.getTime())
       .map((m) => structuredClone(m))
   }
 

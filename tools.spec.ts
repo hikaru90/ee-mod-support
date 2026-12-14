@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { toolErrorCode, type ToolContext, type ToolDescriptor } from 'eigen-sdk/official'
+import { bindTestHost } from 'eigen-sdk/official/test-kernel'
 import { supportManifest } from './manifest'
 import { InMemorySupportStore } from './memory-store'
 import { conversation, site } from './store-contract'
@@ -22,6 +23,9 @@ let tools: Map<string, ToolDescriptor>
 let n: number
 let fed: Array<{ conversationId: string; event: VisitorEvent }>
 let mails: Array<{ by: string; mail: unknown }>
+
+// Refusals are the host's KernelError: the SDK test kernel binds that host (toolRefusal needs it).
+bindTestHost()
 
 beforeEach(() => {
   store = new InMemorySupportStore()

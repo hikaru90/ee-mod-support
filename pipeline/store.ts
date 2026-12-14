@@ -59,7 +59,7 @@ export type PipelineStore = {
 
 const vec = (e: number[]) => {
   if (e.length === 0 || e.some((x) => !Number.isFinite(x))) throw new Error('support: an embedding must be a non-empty list of numbers')
-  return `[${e.join(',')}]`
+  return e
 }
 
 export class PgPipelineStore implements PipelineStore {
@@ -75,7 +75,7 @@ export class PgPipelineStore implements PipelineStore {
       await tx`DELETE FROM knowledge_chunk WHERE kind = ${kind} AND ref = ${ref}`
       for (const c of chunks)
         await tx`INSERT INTO knowledge_chunk (kind, ref, seq, title, url, text, source_hash, embedding, indexed_at)
-          VALUES (${kind}, ${ref}, ${c.seq}, ${c.title}, ${c.url}, ${c.text}, ${hash}, ${vec(c.embedding)}::public.vector, ${at})`
+          VALUES (${kind}, ${ref}, ${c.seq}, ${c.title}, ${c.url}, ${c.text}, ${hash}, ${vec(c.embedding)}::float8[], ${at})`
     })
   }
 
@@ -85,10 +85,14 @@ export class PgPipelineStore implements PipelineStore {
   }
 
   async nearest(embedding: number[], limit: number) {
-    const rows = await this.sql<{ kind: KnowledgeKind; ref: string; seq: number; title: string; url: string | null; text: string; distance: number }[]>`
-      SELECT kind, ref, seq, title, url, text, (embedding OPERATOR(public.<=>) ${vec(embedding)}::public.vector)::float8 AS distance
-      FROM knowledge_chunk ORDER BY distance LIMIT ${limit}`
-    return rows.map((r) => ({ ...r }))
+    // Ranked here, not by pgvector: the module role cannot reach the company schema's vector type.
+    const query = vec(embedding)
+    const rows = await this.sql<(Chunk & { embedding: number[] })[]>`
+      SELECT kind, ref, seq, title, url, text, embedding FROM knowledge_chunk`
+    return rows
+      .map(({ embedding: e, ...c }) => ({ ...c, distance: cosine(query, e) }))
+      .sort((a, b) => a.distance - b.distance)
+      .slice(0, limit)
   }
 
   async addDeskAnswer(a: Omit<DeskAnswer, 'id'>) {

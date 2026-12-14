@@ -112,6 +112,15 @@ export function describeSupportStore(name: string, fresh: () => Promise<SupportS
       await expect(s.addMessage({ conversationId: c.id, author: 'person', personId: null, text: 'x', sources: [], decisionIds: [], answers: {}, at: AT })).rejects.toThrow(/person/)
     })
 
+    it('messages with the same time keep the order they were added in (one pipeline run: booking link, then the email ask)', async () => {
+      const s = await fresh()
+      await s.addSite(site('s'))
+      const c = await s.addConversation(conversation('s'))
+      for (const text of ['first', 'second', 'third', 'fourth'])
+        await s.addMessage({ conversationId: c.id, author: 'bot', personId: null, text, sources: [], decisionIds: [], answers: {}, at: AT })
+      expect((await s.messages(c.id)).map((m) => m.text)).toEqual(['first', 'second', 'third', 'fourth'])
+    })
+
     it('gaps: open first by newest, answered once, refused for a foreign message', async () => {
       const s = await fresh()
       await s.addSite(site('s'))

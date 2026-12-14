@@ -335,7 +335,7 @@ describe('desk answers, knowledge, chores', () => {
       throw new Error('website down')
     }
     await pipeline.choreRan('knowledge', new Date(0))
-    await expect(tick(d)).rejects.toThrow(/knowledge: website down/)
+    await expect(tick(d)).rejects.toThrow(/knowledge: .*website: website down/)
     expect(pipeline.deleted).toHaveLength(1)
   })
 })

@@ -161,7 +161,7 @@ describe('support public surface', () => {
     await call('POST', '/api/messages', { body: { text: 'Hi' } })
     const [c] = await store.conversations({ limit: 1 })
     await store.updateConversation(c.id, { state: 'with_person', holderId: 'anna' })
-    await store.addMessage({ conversationId: c.id, author: 'person', personId: 'anna', text: 'Anna here', sources: [], decisionIds: ['d'], answers: { k: 'v' }, at: NOW })
+    await store.addMessage({ conversationId: c.id, author: 'person', personId: 'anna', text: 'Anna here', sources: [], decisionIds: ['d'], answers: { k: 'v' }, at: new Date(NOW.getTime() + 1000) })
     const { messages } = await (await call('POST', '/api/session', { body: {} })).json()
     expect(messages.map((m: { author: string; authorName: string | null }) => [m.author, m.authorName])).toEqual([['visitor', null], ['person', 'Anna']])
     expect(JSON.stringify(messages)).not.toMatch(/anna"|decision|answers/)
