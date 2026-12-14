@@ -1,11 +1,11 @@
 {
   "$comment": "Written by the core's scripts/sdk-vendor.mjs: the core sources the UI kit reaches, copied with $lib rewritten to relative paths. Never edit; re-vendor.",
-  "commit": "7818334da485e6a02bbccc975c15d1597ca8654e",
+  "commit": "0a0bc62cd9f15cef65deba25a0b673d5d62076ba",
   "files": [
     {
       "path": "official/ui/core/contracts/official-module.ts",
       "source": "contracts/official-module.ts",
-      "sha256": "d2efea55027b3b9526e00f2a842c4c47fad0d885303addea32802e184e601c86"
+      "sha256": "26967b08c22e1de4ec01a13f9bd86265d3a636c5fbf2c5cb162331d520117d85"
     },
     {
       "path": "official/ui/core/src/lib/access/capabilities.ts",
@@ -675,7 +675,7 @@
     {
       "path": "official/ui/core/src/lib/shell/module-icon.ts",
       "source": "src/lib/shell/module-icon.ts",
-      "sha256": "acaf1040ae8cf669e693f73774d154ee9f77437ecfde9fe382f98ab33d41c1ca"
+      "sha256": "6d6d22a2e287f3897da9e1a5a6951111b7e45c2fa3b11d41456703866826ae6c"
     },
     {
       "path": "official/ui/core/src/lib/shell/module-tone.ts",

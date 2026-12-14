@@ -56,5 +56,6 @@ Import only `eigen-sdk/official` (the barrel), `eigen-sdk/official/ui` (Svelte k
 | Drive step 4 (appended) | `directory.ts` | `accountNamesOf(ctx).nameOf(id)` (a member or live co-worker, the core's `accountOf`) |
 | Drive step 4 (appended) | `data.ts` | LEGACY `companyHandleOf(ctx).current()`: the request's own company handle (else the pool), for tables still in the company schema |
 | Drive step 4 (appended) | `ui/index.ts`, `ui/alert-dialog.ts`, `ui/test-doubles.ts` | `AlertDialog` (the parts used), `AppUpdatedError`/`loadChunk`/`checkUpdated`/`reloadPage`/`AppUpdatedNotice`; specs: `sideSwipe` |
+| Support (appended, coreApi 1.2.0) | `decisions.ts` | `DecisionKindSpecOffered<I>`: a kind whose choices are the company's own, given per call by `offer(input)` (`choices: []`, `criteria: {}`; only the offered choices may be answered or labelled); `offerChoices(kindId, choices, criterion)` builds one call's offer and fails loud |
 
 Known overlap to consolidate later (don't add a third): `companyOf(ctx).ownerId` vs `installOf(ctx).company.ownerId`; `directoryOf(ctx)` names vs `installOf(ctx).people.displayNames`.

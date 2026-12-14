@@ -61,12 +61,14 @@ export function costOf(response: unknown): number {
   return cost
 }
 
-const websiteList = z.array(z.object({ slug: z.string(), title: z.string().nullish(), kind: z.string().optional(), visibility: z.string().optional() }).passthrough())
-const websitePage = z.object({ slug: z.string(), title: z.string().nullish(), body: z.string() }).passthrough()
+// Shapes as ee-mod-website's tools return them (store.ts WebsitePage; get_page answers the page or null).
+const websiteList = z.array(z.object({ slug: z.string(), title: z.string(), kind: z.enum(['page', 'doc']), visibility: z.enum(['private', 'public']) }).passthrough())
+const websitePage = z.object({ slug: z.string(), title: z.string(), body: z.string() }).passthrough()
 const driveList = z.object({ items: z.array(z.object({ type: z.enum(['file', 'folder']), id: z.string(), name: z.string(), mime: z.string().optional() }).passthrough()) }).passthrough()
 const driveRead = z.object({ file: z.object({ id: z.string(), name: z.string() }).passthrough(), content: z.string() }).passthrough()
 const wikiRead = z.object({ pages: z.array(z.object({ slug: z.string(), title: z.string(), body: z.string() }).passthrough()) })
-const bookingPages = z.object({ pages: z.array(z.object({ id: z.string(), path: z.string().optional(), enabled: z.boolean().optional() }).passthrough()) })
+// As ee-mod-calendar's calendar.booking_pages returns them (booking.ts BookingPageDto): `active`, and `path` (/book/<slug>).
+const bookingPages = z.object({ pages: z.array(z.object({ id: z.string(), path: z.string().min(1), active: z.boolean() }).passthrough()) })
 
 export async function pipelineDeps(): Promise<PipelineDeps> {
   const ctx = boundSupportContext()
@@ -98,8 +100,7 @@ export async function pipelineDeps(): Promise<PipelineDeps> {
       const { pages } = await run(ctx, 'calendar.booking_pages', {}, bookingPages)
       const page = pages.find((p) => p.id === bookingPageId)
       if (!page) throw new Error(`support: the booking page ${bookingPageId} (rules) is gone`)
-      if (page.enabled === false) throw new Error(`support: the booking page ${bookingPageId} (rules) is switched off`)
-      if (!page.path) throw new Error(`support: calendar.booking_pages gave no public path for ${bookingPageId}`)
+      if (!page.active) throw new Error(`support: the booking page ${bookingPageId} (rules) is switched off`)
       return `${await origin()}${page.path}`
     },
     readSources: {
@@ -109,7 +110,7 @@ export async function pipelineDeps(): Promise<PipelineDeps> {
         const docs: SourceDoc[] = []
         for (const p of list) {
           const page = await run(ctx, 'website.get_page', { slug: p.slug }, websitePage)
-          docs.push({ ref: page.slug, title: page.title ?? page.slug, url: `${o}/${page.slug === 'index' ? '' : page.slug}`, text: page.body })
+          docs.push({ ref: page.slug, title: page.title, url: `${o}/${page.slug === 'index' ? '' : page.slug}`, text: page.body })
         }
         return docs
       },

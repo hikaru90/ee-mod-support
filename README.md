@@ -13,7 +13,7 @@ knowledge sources), every action as a `support.*` registry tool, the module's ta
 escalation rules, and the Jev decision kinds.
 
 The visitor side: the widget loader (`client/widget.js`, served at `/pub/support/static/widget.js`)
-and the public chat page + endpoints under `/pub/support/…` (`public/`, coreApi 1.1). On a site:
+and the public chat page + endpoints under `/pub/support/…` (`public/`, coreApi 1.2). On a site:
 
 ```html
 <script src="https://<instance>/pub/support/static/widget.js" data-site="site_…" data-identity="<signed token, optional>" async></script>
@@ -26,6 +26,20 @@ The answering pipeline (`pipeline/`): one fixed run per visitor message (Jev und
 over the allowlisted knowledge → Jev answerable → the LLM writes → Jev answer_safe → escalation rules),
 idempotent per step; escalation pushes, pickup timeout, desk answers, cost cap, retention, and the
 knowledge index refresh, on the module's tick.
+
+## Integration (2026-12-14)
+
+- `visitor-surface` and `pipeline` merged into `main`; `SupportDeps` carries both the visitor feed and
+  desk answers (`fileDeskAnswer`, replacing wiki filing). SDK vendored at coreApi 1.2.0 (`release.json`
+  `coreApi ^1.2.0`, `public.static: ["widget.js"]` from `client/widget.js`). Icon `life-buoy`.
+- Every Jev kind is `enforced` (no current judge to shadow). `support.message_area` is an offered kind
+  (`DecisionKindSpecOffered`): the company's `rules.areas` go with each call. A `pending` / `observed`
+  answer is "couldn't decide": the honest reply and a gap (pro chats keep "Talk to a person").
+- Shapes checked against ee-mod-website / ee-mod-calendar: `website.get_page` → `body`;
+  `calendar.booking_pages` → `path` and `active` (not `enabled`). The booking page in the rules must be
+  the company owner's (the pipeline calls Calendar as the owner).
+- The core's copies (`modules/locked-decision-kinds/support.ts`, `contracts/sdk/official/published/support/shell.ts`)
+  must stay byte-equal in substance to `decision-kinds.ts` and `published/shell.ts`.
 
 ## Layout
 

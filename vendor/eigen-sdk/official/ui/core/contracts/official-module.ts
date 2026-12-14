@@ -58,6 +58,15 @@ export const officialModuleMount = z
   })
   .strict()
 
+/**
+ * plan/phase-support.md §7: a module's public visitor surface declaration — module.json's `public`, and
+ * release.json's `public` that the module build copies into it. `static` names files the module keeps in
+ * its repo at `client/<name>`; the build copies them into the bundle's `client/`.
+ */
+export const officialModulePublic = z
+  .object({ static: z.array(z.string().regex(/^[a-z0-9][a-z0-9._-]*$/)).max(8) })
+  .strict()
+
 export const officialModuleJson = z
   .object({
     format: z.literal(OFFICIAL_MODULE_FORMAT),
@@ -99,10 +108,7 @@ export const officialModuleJson = z
      * (no sign-in; contracts/sdk/official/public.ts). `static` lists the files served at
      * `/pub/<id>/static/<name>`, exactly the keys of the surface's `static`. Absent = no public surface.
      */
-    public: z
-      .object({ static: z.array(z.string().regex(/^[a-z0-9][a-z0-9._-]*$/)).max(8) })
-      .strict()
-      .optional(),
+    public: officialModulePublic.optional(),
   })
   .strict()
   .superRefine((json, ctx) => {

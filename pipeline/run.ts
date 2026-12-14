@@ -5,12 +5,13 @@ import {
   MOOD,
   NEEDS_PERSON,
   URGENCY,
-  messageAreaSpec,
+  MESSAGE_AREA,
   type MessageInput,
   type MessageIntent,
   type YesNo,
 } from '../decision-kinds'
 import { askNeedsPerson, shouldEscalate, type Escalation } from '../escalation'
+import type { ModuleDecisionResult } from 'eigen-sdk/official'
 import type { Conversation, Message, MessageSource, Mood } from '../types'
 import type { PipelineDeps } from './deps'
 import { escalate } from './escalate'
@@ -27,8 +28,8 @@ import type { VisitorMessageInput } from './index'
  *
  * Every step's result is recorded per message (pipeline_step) before the next runs, so a re-run after
  * a crash reads what was decided and never asks, writes or sends twice. A Jev question that comes back
- * without a choice (the kind is still in shadow, or Jev gave no answer) counts as "no answer": the bot
- * then does the safe thing (does not answer, records a gap), never guesses.
+ * `pending` (waits for a person) or `observed` (not enforced) is "couldn't decide": the bot does the safe
+ * thing (the honest reply and a knowledge gap; a pro chat still has "Talk to a person"), never guesses.
  */
 
 const HISTORY = 20
@@ -36,7 +37,18 @@ const HISTORY = 20
 type Understood = { intent: MessageIntent | null; area: string | null; mood: Mood | null; urgency: string | null }
 type Written = { text: string; costUsd: number }
 
-const choiceOf = <C extends string>(r: { outcome: string; choice?: C }): C | null => (r.outcome === 'decided' ? (r.choice ?? null) : null)
+/** Jev's choice, or null for "couldn't decide" (pending / observed), each outcome named. */
+function choiceOf<C extends string>(r: ModuleDecisionResult<C>): C | null {
+  switch (r.outcome) {
+    case 'decided':
+      return r.choice
+    case 'pending':
+    case 'observed':
+      return null
+    default:
+      throw new Error(`support: Jev answered an unknown outcome ${(r as { outcome: unknown }).outcome}`)
+  }
+}
 
 /** The first email address in a visitor's text: syntax only (they were asked to leave one, plan §2.4). */
 export function emailIn(text: string): string | null {
@@ -94,7 +106,7 @@ async function answer(d: PipelineDeps, conv: Conversation, msg: Message, base: M
   // 1. Understand.
   const u = await once<Understood>('understand', async () => ({
     intent: choiceOf(await d.decide(MESSAGE_INTENT, base)),
-    area: rules.areas.length >= 2 ? choiceOf(await d.decide(messageAreaSpec(rules.areas), base)) : null,
+    area: rules.areas.length >= 2 ? choiceOf(await d.decide(MESSAGE_AREA, { ...base, areas: rules.areas })) : null,
     mood: choiceOf(await d.decide(MOOD, base)),
     urgency: choiceOf(await d.decide(URGENCY, base)),
   }))

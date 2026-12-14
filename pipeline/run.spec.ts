@@ -25,6 +25,7 @@ const embedOf = (t: string) => {
 let store: InMemorySupportStore
 let pipeline: MemoryPipelineStore
 let answers: Record<string, string | null>
+let undecided: 'pending' | 'observed'
 let asked: string[]
 let written: string[]
 let writeText: string
@@ -40,6 +41,7 @@ beforeEach(async () => {
   store = new InMemorySupportStore()
   pipeline = new MemoryPipelineStore()
   answers = {}
+  undecided = 'observed'
   asked = []
   written = []
   writeText = 'Pro costs €30 per seat [P1].'
@@ -57,7 +59,7 @@ beforeEach(async () => {
       asked.push(kind.id)
       kind.state(input) // the state must build
       const a = answers[kind.id]
-      return a ? { outcome: 'decided', choice: a as C } : { outcome: 'observed' }
+      return a ? { outcome: 'decided', choice: a as C } : { outcome: undecided }
     },
     write: async (messages) => {
       written.push(messages.map((m) => m.content).join('\n'))
@@ -159,12 +161,25 @@ describe('one visitor message', () => {
     expect(asked).not.toContain('support.needs_person')
   })
 
-  it('Jev without a choice (kinds still in shadow) never answers: honest reply + gap', async () => {
+  it.each(['observed', 'pending'] as const)('Jev %s (couldn’t decide) never answers: honest reply + gap', async (outcome) => {
+    undecided = outcome
     const { c, m } = await chat()
     await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
     expect(written).toEqual([])
-    expect(await botTexts(c)).toHaveLength(1)
+    expect(await botTexts(c)).toEqual(["I'm sorry, I can't answer that from what we've published. You may find it in our docs: https://k.de/docs"])
     expect(await store.gaps({ open: true })).toHaveLength(1)
+  })
+
+  it('the area is asked with the company’s areas offered', async () => {
+    let offered: unknown = null
+    const decide = d.decide
+    d.decide = async (kind, input) => {
+      if (kind.id === 'support.message_area') offered = (kind as unknown as { offer: (i: unknown) => unknown }).offer(input)
+      return decide(kind, input)
+    }
+    const { c, m } = await chat()
+    await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
+    expect(offered).toEqual({ billing: 'The message is about billing.', product: 'The message is about product.' })
   })
 
   it('German visitors get the German notice', async () => {
