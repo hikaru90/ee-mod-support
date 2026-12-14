@@ -7,6 +7,8 @@ import { randomBytes } from 'node:crypto'
 import { secretsOf, type OfficialModuleContext } from 'eigen-sdk/official'
 import { PgSupportStore } from './db-store'
 import { supportFeed } from './feed'
+import { fileDeskAnswer } from './pipeline/desk-answers'
+import { pipelineDeps } from './pipeline/live'
 import { SITE_SECRET_NAME, SUPPORT_MODULE_ID } from './types'
 
 /**
@@ -16,13 +18,18 @@ import { SITE_SECRET_NAME, SUPPORT_MODULE_ID } from './types'
  *  - secrets: the host seal (`secretsOf(ctx)`); a site's secret is stored sealed, opened only to reveal;
  *  - events: `ctx.events.emit` (types declared in published/shell.ts);
  *  - people: the company's members (names, and duty must name members);
- *  - registry: brain.wiki_file_answer, run as the caller.
+ *  - desk answers: the module's own knowledge (pipeline/desk-answers.ts), embedded as the person filing.
  */
 
 let bound: OfficialModuleContext | null = null
 
 export function bindSupport(ctx: OfficialModuleContext): void {
   bound = ctx
+}
+
+/** The bound context, for the pipeline's wiring (pipeline/live.ts). */
+export function boundSupportContext(): OfficialModuleContext {
+  return wired()
 }
 
 function wired(): OfficialModuleContext {
@@ -44,7 +51,7 @@ export async function supportDeps(): Promise<SupportDeps> {
     newSiteId: () => `site_${randomBytes(9).toString('base64url')}`,
     members: () => ctx.people.members(),
     feed: supportFeed,
-    fileToWiki: (call, input) => ctx.registry.execute('brain.wiki_file_answer', input, { principal: call.principal, requestId: call.requestId }),
+    fileDeskAnswer: async (call, input) => fileDeskAnswer(await pipelineDeps(), { ...input, filedBy: call.principal.id }),
   }
 }
 

@@ -59,12 +59,12 @@ export const actions = {
   handBack: conversationAction('handBack', 'Handing the chat back', 'support.hand_back'),
   /** support.close. */
   close: conversationAction('close', 'Closing the chat', 'support.close'),
-  /** support.file_answer for a knowledge gap, citing one wiki page. */
+  /** support.file_answer for a knowledge gap (a desk answer). */
   fileAnswer: async ({ locals, request }) => {
     const { ctx } = await member(locals)
     const form = await request.formData()
-    const input = { gapId: field(form, 'gapId'), question: field(form, 'question'), answer: field(form, 'answer'), citations: [{ page: field(form, 'page') }] }
-    const out = await act('fileAnswer', 'Filing the answer into the wiki', 'support.file_answer', input, ctx)
+    const input = { gapId: field(form, 'gapId'), question: field(form, 'question'), answer: field(form, 'answer') }
+    const out = await act('fileAnswer', 'Filing the answer', 'support.file_answer', input, ctx)
     return out.ok ? { action: 'fileAnswer' as const, ok: true as const } : out.failure
   },
 } satisfies Actions

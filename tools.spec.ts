@@ -47,9 +47,9 @@ beforeEach(() => {
       { id: 'ada', name: 'Ada', roles: ['admin'] },
     ],
     feed: { publish: async (conversationId, event) => void fed.push({ conversationId, event }), subscribe: feed.subscribe },
-    fileToWiki: async (ctx, input) => {
+    fileDeskAnswer: async (ctx, input) => {
       filed.push({ by: ctx.principal.id, input })
-      return { slug: 'sso' }
+      return { id: 'desk-1' }
     },
   }
   tools = new Map(createSupportTools(async () => deps).map((t) => [t.name, t]))
@@ -146,14 +146,14 @@ describe('the desk', () => {
     await refused(run('support.conversation_get', ANNA, { conversationId: 'nope' }), 'data_not_found')
   })
 
-  it('file_answer files through brain.wiki_file_answer as the caller and marks the gap answered, once', async () => {
+  it('file_answer saves a desk answer as the caller and marks the gap answered, once', async () => {
     const c = await seeded()
     const m = await store.addMessage({ conversationId: c.id, author: 'visitor', personId: null, text: 'SSO?', sources: [], decisionIds: [], answers: {}, at: NOW })
     const g = await store.addGap({ conversationId: c.id, messageId: m.id, question: 'SSO?', area: 'setup', foundAt: NOW })
-    const input = { question: 'Do you do SSO?', answer: 'Yes, SAML on Pro.', citations: [{ page: 'pricing' }], gapId: g.id }
+    const input = { question: 'Do you do SSO?', answer: 'Yes, SAML on Pro.', gapId: g.id }
     const out = await run('support.file_answer', ANNA, input)
-    expect(filed).toEqual([{ by: 'anna', input: { question: 'Do you do SSO?', answer: 'Yes, SAML on Pro.', citations: [{ page: 'pricing' }] } }])
-    expect(out).toMatchObject({ filed: { slug: 'sso' }, gap: { id: g.id, answeredBy: 'anna', answeredAt: NOW.toISOString() } })
+    expect(filed).toEqual([{ by: 'anna', input: { question: 'Do you do SSO?', answer: 'Yes, SAML on Pro.', gapId: g.id } }])
+    expect(out).toMatchObject({ filed: { id: 'desk-1' }, gap: { id: g.id, answeredBy: 'anna', answeredAt: NOW.toISOString() } })
     await refused(run('support.file_answer', ANNA, input), 'data_conflict', /answered already/)
     expect(filed).toHaveLength(1)
     expect((await run('support.gaps_list', ANNA, {})).areas).toEqual([])

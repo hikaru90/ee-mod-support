@@ -22,7 +22,10 @@ and the public chat page + endpoints under `/pub/support/…` (`public/`, coreAp
 `data-identity` is `<base64url(JSON {userId, email, name, tier: "user"|"pro", exp})>.<base64url(HMAC-SHA256(site secret, first part))>`
 (`public/identity.ts` `signIdentity`); anything that doesn't verify is the anonymous `visitor` tier.
 
-Not yet: the answering pipeline (`pipeline/`), escalation pushes, retention.
+The answering pipeline (`pipeline/`): one fixed run per visitor message (Jev understands → search
+over the allowlisted knowledge → Jev answerable → the LLM writes → Jev answer_safe → escalation rules),
+idempotent per step; escalation pushes, pickup timeout, desk answers, cost cap, retention, and the
+knowledge index refresh, on the module's tick.
 
 ## Layout
 
@@ -35,6 +38,7 @@ Not yet: the answering pipeline (`pipeline/`), escalation pushes, retention.
 | `escalation.ts` | escalate or not: plain rules over Jev's answers (free tiers never) |
 | `decision-kinds.ts` | the Jev kinds (`support.message_intent`, `.message_area`, `.mood`, `.urgency`, `.answerable`, `.answer_safe`, `.needs_person`) as plain specs |
 | `db-store.ts`, `memory-store.ts`, `store-contract.ts` | storage over `mod_support` and in memory, one contract spec for both |
+| `pipeline/` | the answering pipeline: `run.ts` (one message), `knowledge.ts` (allowlist index + search), `escalate.ts`, `chores.ts` (tick), `text.ts` (prompt, guardrails, visitor notices en+de), `store.ts`, `live.ts` (SDK wiring) |
 | `migrations/` | the module's own schema |
 | `routes/`, `page-server.ts`, `messages.ts` | the pages (clients of the tools) and their copy (en, de) |
 | `public/`, `client/widget.js`, `feed.ts` | the visitor surface (chat page, endpoints, signed identity, visitor token), the loader, live updates |
