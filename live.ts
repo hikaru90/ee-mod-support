@@ -2,6 +2,7 @@ import type { SupportDeps } from './tools'
 import { randomBytes } from 'node:crypto'
 import { secretsOf, type OfficialModuleContext } from 'eigen-sdk/official'
 import { PgSupportStore } from './db-store'
+import { supportFeed } from './feed'
 import { SITE_SECRET_NAME, SUPPORT_MODULE_ID } from './types'
 
 /**
@@ -38,6 +39,7 @@ export async function supportDeps(): Promise<SupportDeps> {
     // Public (the widget line's data-site): random, unguessable enough to keep sites apart, not a secret.
     newSiteId: () => `site_${randomBytes(9).toString('base64url')}`,
     members: () => ctx.people.members(),
+    feed: supportFeed,
     fileToWiki: (call, input) => ctx.registry.execute('brain.wiki_file_answer', input, { principal: call.principal, requestId: call.requestId }),
   }
 }

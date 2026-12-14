@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { toolRefusal, type ModuleMember, type ToolContext, type ToolDescriptor } from 'eigen-sdk/official'
 import { assertOverride, assertSlot, whoIsOnDuty } from './duty'
 import { reachesPerson } from './escalation'
+import type { Feed } from './feed'
 import {
   CONVERSATION_STATES,
   DEFAULT_STYLE,
@@ -44,6 +45,8 @@ export type SupportDeps = {
   newSiteId: () => string
   /** The company's people (names for the desk; duty must name members). */
   members: () => Promise<ModuleMember[]>
+  /** Live updates to the visitor's chat (feed.ts): a person's reply, joined, left, closed. */
+  feed: Feed
   /** brain.wiki_file_answer as the caller (permission and audit as theirs). */
   fileToWiki: (ctx: ToolContext, input: { question: string; answer: string; citations: Citation[] }) => Promise<unknown>
 }
@@ -344,6 +347,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
         }
         const next = await d.store.updateConversation(c.id, { state: 'with_person', holderId: me })
         await d.emit('support.taken_over', { conversationId: c.id, personId: me, tier: c.tier })
+        await d.feed.publish(c.id, { type: 'person_joined', name: (await namesOf(d, [me]))[me] ?? '' })
         return { conversation: conversationWire(next) }
       },
     },
@@ -365,6 +369,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
         const at = d.now()
         const m = await d.store.addMessage({ conversationId: c.id, author: 'person', personId: me, text: i.text, sources: [], decisionIds: [], answers: {}, at })
         await d.store.updateConversation(c.id, { lastMessageAt: at })
+        await d.feed.publish(c.id, { type: 'message', id: m.id, author: 'person', authorName: (await namesOf(d, [me]))[me] ?? null, text: m.text, sources: [], at: at.toISOString() })
         return { message: messageWire(m) }
       },
     },
@@ -385,6 +390,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
         if (c.state !== 'with_person') throw toolRefusal('data_conflict', 'Nobody holds this chat.')
         if (c.holderId !== ctx.principal.id && !isAdmin(ctx)) throw toolRefusal('permission_denied', 'Only the person holding this chat (or an admin) hands it back.')
         const next = await d.store.updateConversation(c.id, { state: 'open', holderId: null })
+        await d.feed.publish(c.id, { type: 'person_left' })
         return { conversation: conversationWire(next) }
       },
     },
@@ -407,6 +413,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
           throw toolRefusal('permission_denied', 'Someone else holds this chat; they (or an admin) close it.')
         const next = await d.store.updateConversation(c.id, { state: 'closed', holderId: null, closedAt: d.now() })
         await d.emit('support.closed', { conversationId: c.id, by: ctx.principal.id, tier: c.tier })
+        await d.feed.publish(c.id, { type: 'closed' })
         return { conversation: conversationWire(next) }
       },
     },
