@@ -1,0 +1,174 @@
+import { describe, expect, it } from 'vitest'
+import { DEFAULT_KNOWLEDGE, DEFAULT_RULES, DEFAULT_STYLE, FORMER_MEMBER, type Conversation, type Site, type SupportStore } from './types'
+
+/**
+ * The SupportStore semantics (types.ts), as one spec both implementations pass: in memory
+ * (memory-store.spec.ts) and Postgres as the module role (db-store.pg.spec.ts). `fresh()` = empty store.
+ */
+
+const AT = new Date('2026-12-14T10:00:00.000Z')
+const later = (ms: number) => new Date(AT.getTime() + ms)
+
+export const site = (id: string, name = id): Site => ({
+  id,
+  name,
+  allowedOrigins: ['https://k.de'],
+  style: DEFAULT_STYLE,
+  secretSealed: `sealed-${id}`,
+  secretRotatedAt: AT,
+  createdAt: AT,
+})
+
+export const conversation = (siteId: string, over: Partial<Omit<Conversation, 'id'>> = {}): Omit<Conversation, 'id'> => ({
+  siteId,
+  visitorSession: 'vs-1',
+  tier: 'visitor',
+  identity: null,
+  email: null,
+  state: 'open',
+  holderId: null,
+  area: null,
+  mood: null,
+  language: 'de',
+  startedAt: AT,
+  lastMessageAt: AT,
+  escalatedAt: null,
+  closedAt: null,
+  ...over,
+})
+
+export function describeSupportStore(name: string, fresh: () => Promise<SupportStore>): void {
+  describe(`SupportStore contract: ${name}`, () => {
+    it('sites: add, read, list by name, refuse a taken id, update, rotate the sealed secret', async () => {
+      const s = await fresh()
+      await s.addSite(site('s-b', 'Shop'))
+      const a = await s.addSite(site('s-a', 'Docs'))
+      expect(a).toEqual(site('s-a', 'Docs'))
+      expect((await s.sites()).map((x) => x.id)).toEqual(['s-a', 's-b'])
+      await expect(s.addSite(site('s-a'))).rejects.toThrow(/already exists/)
+      const style = { ...DEFAULT_STYLE, position: 'bottom-left' as const, suggestedQuestions: ['Prices?'] }
+      expect(await s.updateSite('s-a', { allowedOrigins: ['https://a.de', 'https://www.a.de'], style })).toMatchObject({ name: 'Docs', allowedOrigins: ['https://a.de', 'https://www.a.de'], style })
+      expect(await s.setSiteSecret('s-a', 'sealed-2', later(1000))).toMatchObject({ secretSealed: 'sealed-2', secretRotatedAt: later(1000) })
+      await expect(s.updateSite('nope', { name: 'x' })).rejects.toThrow(/No support site/)
+      await expect(s.setSiteSecret('nope', 'x', AT)).rejects.toThrow(/No support site/)
+      expect(await s.site('nope')).toBeNull()
+    })
+
+    it('conversations: filtered by state, tier, area and mood, newest message first, limited', async () => {
+      const s = await fresh()
+      await s.addSite(site('s'))
+      const c1 = await s.addConversation(conversation('s', { tier: 'pro', identity: { userId: 'u1', email: 'a@k.de', name: 'A' }, area: 'billing', mood: 'angry', lastMessageAt: later(1) }))
+      const c2 = await s.addConversation(conversation('s', { state: 'waiting', lastMessageAt: later(3) }))
+      const c3 = await s.addConversation(conversation('s', { area: 'setup', mood: 'calm', lastMessageAt: later(2) }))
+      expect((await s.conversations({ limit: 10 })).map((c) => c.id)).toEqual([c2.id, c3.id, c1.id])
+      expect((await s.conversations({ limit: 2 })).map((c) => c.id)).toEqual([c2.id, c3.id])
+      expect((await s.conversations({ states: ['waiting'], limit: 10 })).map((c) => c.id)).toEqual([c2.id])
+      expect((await s.conversations({ tiers: ['pro'], limit: 10 })).map((c) => c.id)).toEqual([c1.id])
+      expect((await s.conversations({ areas: ['setup', 'billing'], limit: 10 })).map((c) => c.id)).toEqual([c3.id, c1.id])
+      expect((await s.conversations({ moods: ['angry'], limit: 10 })).map((c) => c.id)).toEqual([c1.id])
+      expect(await s.conversation(c1.id)).toEqual(c1)
+      expect(c1.identity).toEqual({ userId: 'u1', email: 'a@k.de', name: 'A' })
+      await expect(s.addConversation(conversation('nope'))).rejects.toThrow()
+    })
+
+    it('updateConversation keeps holder ⇔ with_person and closedAt ⇔ closed', async () => {
+      const s = await fresh()
+      await s.addSite(site('s'))
+      const c = await s.addConversation(conversation('s'))
+      expect(await s.updateConversation(c.id, { state: 'with_person', holderId: 'anna' })).toMatchObject({ state: 'with_person', holderId: 'anna' })
+      await expect(s.updateConversation(c.id, { state: 'open' })).rejects.toThrow(/holder/)
+      expect(await s.updateConversation(c.id, { state: 'closed', holderId: null, closedAt: later(5) })).toMatchObject({ state: 'closed', holderId: null, closedAt: later(5) })
+      await expect(s.updateConversation(c.id, { state: 'open' })).rejects.toThrow(/closedAt/)
+      await expect(s.updateConversation('00000000-0000-4000-8000-000000000000', { state: 'open' })).rejects.toThrow(/No support conversation/)
+    })
+
+    it('messages in order with sources, decision ids and answers; a person message names its person', async () => {
+      const s = await fresh()
+      await s.addSite(site('s'))
+      const c = await s.addConversation(conversation('s'))
+      const sources = [{ kind: 'wiki' as const, ref: 'refunds', title: 'Refunds', url: null }]
+      await s.addMessage({ conversationId: c.id, author: 'bot', personId: null, text: 'Hi', sources, decisionIds: ['d1'], answers: { 'support.answerable': 'yes' }, at: later(2) })
+      await s.addMessage({ conversationId: c.id, author: 'visitor', personId: null, text: 'Refund?', sources: [], decisionIds: [], answers: {}, at: later(1) })
+      const ms = await s.messages(c.id)
+      expect(ms.map((m) => m.text)).toEqual(['Refund?', 'Hi'])
+      expect(ms[1]).toMatchObject({ sources, decisionIds: ['d1'], answers: { 'support.answerable': 'yes' } })
+      await expect(s.addMessage({ conversationId: c.id, author: 'person', personId: null, text: 'x', sources: [], decisionIds: [], answers: {}, at: AT })).rejects.toThrow(/person/)
+    })
+
+    it('gaps: open first by newest, answered once, refused for a foreign message', async () => {
+      const s = await fresh()
+      await s.addSite(site('s'))
+      const c = await s.addConversation(conversation('s'))
+      const other = await s.addConversation(conversation('s'))
+      const m = await s.addMessage({ conversationId: c.id, author: 'visitor', personId: null, text: 'Do you do SSO?', sources: [], decisionIds: [], answers: {}, at: AT })
+      const g1 = await s.addGap({ conversationId: c.id, messageId: m.id, question: 'Do you do SSO?', area: 'setup', foundAt: AT })
+      const g2 = await s.addGap({ conversationId: c.id, messageId: m.id, question: 'SAML?', area: null, foundAt: later(1) })
+      expect((await s.gaps({ open: true })).map((g) => g.id)).toEqual([g2.id, g1.id])
+      expect(await s.answerGap(g1.id, 'anna', later(9))).toMatchObject({ answeredAt: later(9), answeredBy: 'anna' })
+      await expect(s.answerGap(g1.id, 'anna', later(10))).rejects.toThrow(/already answered/)
+      expect((await s.gaps({ open: true })).map((g) => g.id)).toEqual([g2.id])
+      expect((await s.gaps({ open: false })).length).toBe(2)
+      await expect(s.addGap({ conversationId: other.id, messageId: m.id, question: 'x', area: null, foundAt: AT })).rejects.toThrow(/No message/)
+    })
+
+    it('duty: setDuty replaces the default and every slot; overrides are added and removed apart', async () => {
+      const s = await fresh()
+      expect(await s.duty()).toEqual({ defaultPersonId: null, slots: [], overrides: [] })
+      await s.setDuty('owner', [{ personId: 'anna', weekday: 1, start: '09:00', end: '13:00', timeZone: 'Europe/Berlin' }])
+      const d = await s.setDuty('owner2', [
+        { personId: 'ben', weekday: 2, start: '13:00', end: '24:00', timeZone: 'Europe/Berlin' },
+        { personId: 'anna', weekday: 2, start: '09:00', end: '13:00', timeZone: 'Europe/Berlin' },
+      ])
+      expect(d.defaultPersonId).toBe('owner2')
+      expect(d.slots.map((x) => [x.personId, x.weekday, x.start, x.end])).toEqual([
+        ['anna', 2, '09:00', '13:00'],
+        ['ben', 2, '13:00', '24:00'],
+      ])
+      const o = await s.addOverride({ personId: 'ben', from: '2026-12-14', to: '2026-12-15', timeZone: 'Europe/Berlin', createdBy: 'ben', createdAt: AT })
+      expect((await s.duty()).overrides).toEqual([o])
+      await s.setDuty('owner2', [])
+      expect((await s.duty()).overrides).toEqual([o])
+      expect(await s.removeOverride(o.id)).toBe(true)
+      expect(await s.removeOverride(o.id)).toBe(false)
+      await expect(s.setDuty(null, [{ personId: 'a', weekday: 1, start: '10:00', end: '09:00', timeZone: 'Europe/Berlin' }])).rejects.toThrow(/before its end/)
+      await expect(s.addOverride({ personId: 'a', from: '2026-12-15', to: '2026-12-14', timeZone: 'Europe/Berlin', createdBy: 'a', createdAt: AT })).rejects.toThrow(/after its to/)
+    })
+
+    it('rules and knowledge sources: defaults until saved, then what was saved; setDuty keeps the rules', async () => {
+      const s = await fresh()
+      expect(await s.rules()).toEqual(DEFAULT_RULES)
+      expect(await s.knowledgeSources()).toEqual(DEFAULT_KNOWLEDGE)
+      const rules = { areas: ['billing', 'setup'], costCapCents: 20, retentionMonths: 6, bookingPageId: 'bp-1', docsUrl: 'https://k.de/docs', pickupMinutes: 3 }
+      expect(await s.setRules(rules)).toEqual(rules)
+      await s.setDuty('owner', [])
+      expect(await s.rules()).toEqual(rules)
+      const k = { websitePages: false, driveFolderId: 'f-1', wikiPages: ['pricing', 'faq'] }
+      expect(await s.setKnowledgeSources(k)).toEqual(k)
+      expect(await s.knowledgeSources()).toEqual(k)
+    })
+
+    it('forgetMember: their duty goes, held chats wait for us again, their id stays only as former-member; twice is fine', async () => {
+      const s = await fresh()
+      await s.addSite(site('s'))
+      await s.setDuty('anna', [
+        { personId: 'anna', weekday: 1, start: '09:00', end: '13:00', timeZone: 'Europe/Berlin' },
+        { personId: 'ben', weekday: 1, start: '13:00', end: '17:00', timeZone: 'Europe/Berlin' },
+      ])
+      await s.addOverride({ personId: 'anna', from: '2026-12-14', to: '2026-12-14', timeZone: 'Europe/Berlin', createdBy: 'anna', createdAt: AT })
+      const forBen = await s.addOverride({ personId: 'ben', from: '2026-12-15', to: '2026-12-15', timeZone: 'Europe/Berlin', createdBy: 'anna', createdAt: AT })
+      const c = await s.addConversation(conversation('s', { state: 'with_person', holderId: 'anna' }))
+      const m = await s.addMessage({ conversationId: c.id, author: 'person', personId: 'anna', text: 'Hi', sources: [], decisionIds: [], answers: {}, at: AT })
+      const g = await s.addGap({ conversationId: c.id, messageId: m.id, question: 'q', area: null, foundAt: AT })
+      await s.answerGap(g.id, 'anna', AT)
+      await s.forgetMember('anna')
+      await s.forgetMember('anna')
+      const d = await s.duty()
+      expect(d.defaultPersonId).toBeNull()
+      expect(d.slots.map((x) => x.personId)).toEqual(['ben'])
+      expect(d.overrides).toEqual([{ ...forBen, createdBy: FORMER_MEMBER }])
+      expect(await s.conversation(c.id)).toMatchObject({ state: 'waiting', holderId: null })
+      expect((await s.messages(c.id))[0].personId).toBe(FORMER_MEMBER)
+      expect((await s.gap(g.id))!.answeredBy).toBe(FORMER_MEMBER)
+    })
+  })
+}
