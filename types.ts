@@ -79,7 +79,7 @@ export type VisitorIdentity = { userId: string; email: string | null; name: stri
 export type Conversation = {
   id: string
   siteId: string
-  /** The widget's per-visitor session token (opaque). */
+  /** The widget's per-visitor session: the SHA-256 (hex) of the visitor's opaque token, never the token. */
   visitorSession: string
   tier: Tier
   identity: VisitorIdentity | null
@@ -233,6 +233,8 @@ export type SupportStore = {
   conversations(filter: ConversationFilter): Promise<Conversation[]>
   conversation(id: string): Promise<Conversation | null>
   messages(conversationId: string): Promise<Message[]>
+  /** The visitor's newest conversation on a site that is not closed (by the hashed visitor session), or null. */
+  openConversationOf(siteId: string, visitorSession: string): Promise<Conversation | null>
   /** Inserts a conversation (the visitor surface does; specs seed with it). */
   addConversation(c: Omit<Conversation, 'id'>): Promise<Conversation>
   addMessage(m: Omit<Message, 'id'>): Promise<Message>

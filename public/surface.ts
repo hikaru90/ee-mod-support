@@ -1,0 +1,285 @@
+import { randomBytes } from 'node:crypto'
+import { z } from 'zod'
+import { definePublicSurface, sseResponse, type ModuleMember, type PublicRequestEvent, type PublicSurface } from 'eigen-sdk/official'
+import { reachesPerson } from '../escalation'
+import type { Feed, VisitorEvent } from '../feed'
+import type { OnVisitorMessage } from '../pipeline'
+import type { Conversation, Message, Site, SupportEvent, SupportStore } from '../types'
+import { renderChatPage } from './chat-page'
+import { readVisitorToken, verifyIdentity, visitorSessionOf, VISITOR_HEADER } from './identity'
+import { visitorLocale } from './messages'
+
+/**
+ * Support's public visitor surface (plan/phase-support.md §3.1, §7), under `/pub/support/…`:
+ *
+ *   GET  /chat?site=…&lang=…        the chat page the widget frames (self-contained, no core shell)
+ *   GET  /api/look?site=…           the launcher's look (the widget on the company's page reads it)
+ *   POST /api/session?site=…        start/resume: issues the visitor token on first contact, returns the open chat
+ *   POST /api/messages?site=…       a visitor message: stored, then the answering pipeline runs (not awaited)
+ *   POST /api/person?site=…         "Talk to a person": pro only, 403 otherwise
+ *   POST /api/email?site=…          the visitor leaves an email
+ *   GET  /api/events?site=…         server-sent events of the open chat (feed.ts)
+ *   GET  /static/widget.js          the loader (client/widget.js)
+ *
+ * The visitor is data, never a principal with rights: nothing here reaches a registry tool. The
+ * visitor token travels in the `x-ee-visitor` header (the page streams events with fetch, not
+ * EventSource, so the token never sits in a URL); the store keeps only its hash. The tier is fixed
+ * when the conversation starts, from the signed identity verified then (identity.ts), never later.
+ */
+
+export type VisitorDeps = {
+  now: () => Date
+  store: SupportStore
+  emit: (type: SupportEvent, payload: Record<string, unknown>) => Promise<void>
+  openSecret: (siteId: string, sealed: string) => Promise<string>
+  members: () => Promise<ModuleMember[]>
+  feed: Feed
+  onVisitorMessage: OnVisitorMessage
+  newVisitorToken: () => string
+}
+
+/** Per IP 60/min (a whole office behind one address chats fine), per visitor 20/min (a person types slower). */
+export const RATE_LIMIT = { perIp: { limit: 60, windowSeconds: 60 }, perVisitor: { limit: 20, windowSeconds: 60 } }
+const MAX_TEXT = 4000
+const SSE_PING_MS = 25_000
+
+const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } })
+const fail = (status: number, error: string) => json(status, { error })
+
+const siteParam = (url: URL) => url.searchParams.get('site')
+
+async function readBody<T>(request: Request, schema: z.ZodType<T>): Promise<T | Response> {
+  let raw: unknown
+  try {
+    raw = await request.json()
+  } catch {
+    return fail(400, 'The body is not JSON.')
+  }
+  const parsed = schema.safeParse(raw)
+  return parsed.success ? parsed.data : fail(400, parsed.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; '))
+}
+
+const identityField = z.string().max(4096).nullable().optional()
+const sessionBody = z.object({ identity: identityField }).strict()
+const messageBody = z.object({ text: z.string().trim().min(1).max(MAX_TEXT), identity: identityField, language: z.string().max(35).nullable().optional() }).strict()
+const emailBody = z.object({ email: z.string().trim().max(320).pipe(z.email()) }).strict()
+const LANG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/
+
+/** What the visitor sees of a message: never a person's id, Jev's answers or decision ids. */
+function visitorMessageWire(m: Message, names: Record<string, string>) {
+  return {
+    id: m.id,
+    author: m.author,
+    authorName: m.author === 'person' && m.personId ? (names[m.personId] ?? null) : null,
+    text: m.text,
+    sources: m.sources.filter((s) => s.url !== null).map((s) => ({ title: s.title, url: s.url as string })),
+    at: m.at.toISOString(),
+  }
+}
+
+const conversationView = (c: Conversation) => ({ state: c.state, tier: c.tier, email: c.email, canTalkToPerson: reachesPerson(c.tier) && c.state !== 'closed' })
+
+export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): PublicSurface {
+  async function siteOf(url: URL): Promise<Site | null> {
+    const id = siteParam(url)
+    if (!id || id.length > 100) return null
+    return (await deps()).store.site(id)
+  }
+
+  /** The site and visitor every API call needs; a Response when one is missing. */
+  async function visitorCall(event: PublicRequestEvent): Promise<{ d: VisitorDeps; site: Site; token: string } | Response> {
+    const site = await siteOf(event.url)
+    if (!site) return fail(404, 'No such site.')
+    const token = event.visitor.visitorToken
+    if (!token) return fail(401, 'Start a session first (POST /api/session).')
+    return { d: await deps(), site, token }
+  }
+
+  async function namesOf(d: VisitorDeps, messages: Message[]): Promise<Record<string, string>> {
+    if (!messages.some((m) => m.author === 'person')) return {}
+    return Object.fromEntries((await d.members()).map((m) => [m.id, m.name]))
+  }
+
+  async function tierFor(d: VisitorDeps, site: Site, identity: string | null | undefined) {
+    return verifyIdentity(identity, await d.openSecret(site.id, site.secretSealed), d.now())
+  }
+
+  /** Runs the pipeline without holding the visitor's request; a failure is logged loudly (ids only, never text). */
+  function runPipeline(d: VisitorDeps, input: Parameters<OnVisitorMessage>[0]): void {
+    void Promise.resolve()
+      .then(() => d.onVisitorMessage(input))
+      .catch((err) => console.error(`support: the answering pipeline failed for conversation ${input.conversationId} message ${input.messageId}`, err))
+  }
+
+  return definePublicSurface({
+    rateLimit: RATE_LIMIT,
+    visitorToken: (request) => readVisitorToken(request),
+    allowedOrigins: async ({ url }) => (await siteOf(url))?.allowedOrigins ?? [],
+    static: { 'widget.js': { file: 'widget.js', contentType: 'text/javascript; charset=utf-8' } },
+    routes: [
+      {
+        pattern: '/chat',
+        kind: 'page',
+        handlers: {
+          GET: async ({ url }) => {
+            const site = await siteOf(url)
+            if (!site) return new Response('Not Found', { status: 404 })
+            const d = await deps()
+            const rules = await d.store.rules()
+            const nonce = randomBytes(18).toString('base64')
+            const html = renderChatPage({ site, locale: visitorLocale(url.searchParams.get('lang')), retentionMonths: rules.retentionMonths, nonce })
+            return new Response(html, {
+              headers: {
+                'content-type': 'text/html; charset=utf-8',
+                'cache-control': 'no-store',
+                'referrer-policy': 'no-referrer',
+                'x-content-type-options': 'nosniff',
+              },
+            })
+          },
+        },
+      },
+      {
+        pattern: '/api/look',
+        kind: 'endpoint',
+        handlers: {
+          GET: async ({ url }) => {
+            const site = await siteOf(url)
+            if (!site) return fail(404, 'No such site.')
+            const s = site.style
+            return json(200, { position: s.position, launcherIcon: s.launcherIcon, accentColor: s.accentColor, radius: s.radius, botName: s.botName })
+          },
+        },
+      },
+      {
+        pattern: '/api/session',
+        kind: 'endpoint',
+        handlers: {
+          POST: async (event) => {
+            const site = await siteOf(event.url)
+            if (!site) return fail(404, 'No such site.')
+            const body = await readBody(event.request, sessionBody)
+            if (body instanceof Response) return body
+            const d = await deps()
+            const token = event.visitor.visitorToken ?? d.newVisitorToken()
+            const c = await d.store.openConversationOf(site.id, visitorSessionOf(token))
+            const headers = { [VISITOR_HEADER]: token }
+            if (!c) {
+              // No chat yet: the tier shown is what the identity verifies to now; it is fixed on the first message.
+              const { tier } = await tierFor(d, site, body.identity)
+              return json(200, { visitorToken: token, conversation: null, canTalkToPerson: reachesPerson(tier), messages: [] }, headers)
+            }
+            const messages = await d.store.messages(c.id)
+            const names = await namesOf(d, messages)
+            return json(200, { visitorToken: token, conversation: conversationView(c), canTalkToPerson: conversationView(c).canTalkToPerson, messages: messages.map((m) => visitorMessageWire(m, names)) }, headers)
+          },
+        },
+      },
+      {
+        pattern: '/api/messages',
+        kind: 'endpoint',
+        handlers: {
+          POST: async (event) => {
+            const call = await visitorCall(event)
+            if (call instanceof Response) return call
+            const { d, site, token } = call
+            const body = await readBody(event.request, messageBody)
+            if (body instanceof Response) return body
+            const at = d.now()
+            const session = visitorSessionOf(token)
+            let c = await d.store.openConversationOf(site.id, session)
+            if (!c) {
+              const { tier, identity } = await tierFor(d, site, body.identity)
+              const language = body.language && LANG.test(body.language) ? body.language : null
+              c = await d.store.addConversation({
+                siteId: site.id,
+                visitorSession: session,
+                tier,
+                identity,
+                email: identity?.email ?? null,
+                state: 'open',
+                holderId: null,
+                area: null,
+                mood: null,
+                language,
+                startedAt: at,
+                lastMessageAt: at,
+                escalatedAt: null,
+                closedAt: null,
+              })
+              await d.emit('support.conversation_started', { conversationId: c.id, siteId: site.id, tier })
+            }
+            const m = await d.store.addMessage({ conversationId: c.id, author: 'visitor', personId: null, text: body.text, sources: [], decisionIds: [], answers: {}, at })
+            c = await d.store.updateConversation(c.id, { lastMessageAt: at })
+            runPipeline(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
+            return json(201, { message: visitorMessageWire(m, {}), conversation: conversationView(c), canTalkToPerson: conversationView(c).canTalkToPerson })
+          },
+        },
+      },
+      {
+        pattern: '/api/person',
+        kind: 'endpoint',
+        handlers: {
+          POST: async (event) => {
+            const call = await visitorCall(event)
+            if (call instanceof Response) return call
+            const { d, site, token } = call
+            const c = await d.store.openConversationOf(site.id, visitorSessionOf(token))
+            if (!c) return fail(409, 'Write a message first.')
+            // The tier the conversation was verified with; nothing the visitor sends now changes it.
+            if (!reachesPerson(c.tier)) return fail(403, 'A person is not available for this chat.')
+            const last = (await d.store.messages(c.id)).filter((m) => m.author === 'visitor').at(-1)
+            if (!last) return fail(409, 'Write a message first.')
+            runPipeline(d, { conversationId: c.id, messageId: last.id, talkToPerson: true })
+            return json(202, { asked: true })
+          },
+        },
+      },
+      {
+        pattern: '/api/email',
+        kind: 'endpoint',
+        handlers: {
+          POST: async (event) => {
+            const call = await visitorCall(event)
+            if (call instanceof Response) return call
+            const { d, site, token } = call
+            const body = await readBody(event.request, emailBody)
+            if (body instanceof Response) return body
+            const c = await d.store.openConversationOf(site.id, visitorSessionOf(token))
+            if (!c) return fail(409, 'Write a message first.')
+            const next = await d.store.updateConversation(c.id, { email: body.email })
+            return json(200, { conversation: conversationView(next) })
+          },
+        },
+      },
+      {
+        pattern: '/api/events',
+        kind: 'endpoint',
+        handlers: {
+          GET: async (event) => {
+            const call = await visitorCall(event)
+            if (call instanceof Response) return call
+            const { d, site, token } = call
+            const c = await d.store.openConversationOf(site.id, visitorSessionOf(token))
+            if (!c) return fail(409, 'Write a message first.')
+            return sseResponse(event.request.signal, (send, close) => {
+              let off = () => {}
+              const ping = setInterval(() => send({ event: 'ping', data: '' }), SSE_PING_MS)
+              const end = () => {
+                clearInterval(ping)
+                off()
+                close()
+              }
+              off = d.feed.subscribe(c.id, (e: VisitorEvent) => {
+                send({ event: e.type, data: JSON.stringify(e) })
+                if (e.type === 'closed') end()
+              })
+              event.request.signal.addEventListener('abort', end, { once: true })
+            })
+          },
+        },
+      },
+    ],
+  })
+}

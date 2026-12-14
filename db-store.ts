@@ -145,6 +145,14 @@ export class PgSupportStore implements SupportStore {
     return r ? toConversation(r) : null
   }
 
+  async openConversationOf(siteId: string, visitorSession: string): Promise<Conversation | null> {
+    const [r] = await this.sql<ConversationRow[]>`
+      SELECT ${this.sql.unsafe(CONVERSATION_COLUMNS)} FROM conversation
+      WHERE site_id = ${siteId} AND visitor_session = ${visitorSession} AND state <> 'closed'
+      ORDER BY started_at DESC, id LIMIT 1`
+    return r ? toConversation(r) : null
+  }
+
   async messages(conversationId: string): Promise<Message[]> {
     const rows = await this.sql<MessageRow[]>`
       SELECT id::text, conversation_id::text, author, person_id, text, sources, decision_ids, answers, at

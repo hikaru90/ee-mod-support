@@ -1,4 +1,5 @@
 import type { ModuleData } from './data'
+import type { PublicSurface } from './public'
 import type { ModuleEvents } from './events'
 import type { ModuleLifecycle } from './lifecycle'
 import type { ModuleLlm } from './llm'
@@ -53,6 +54,8 @@ export type OfficialModuleDefinition<Ctx extends OfficialModuleContext = Officia
   tools: (ctx: Ctx) => ToolDescriptor[] | Promise<ToolDescriptor[]>
   /** Every port named in release.json `ports`, by name. */
   ports?: (ctx: Ctx) => Record<string, unknown> | Promise<Record<string, unknown>>
+  /** coreApi 1.1 (public.ts): the public visitor surface under `/pub/<id>`; module.json declares `public`. */
+  publicSurface?: (ctx: Ctx) => PublicSurface | Promise<PublicSurface>
   /** Background work (a tick) — never at import time. */
   start?: (ctx: Ctx) => void | Promise<void>
   stop?: () => void | Promise<void>

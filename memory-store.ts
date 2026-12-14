@@ -48,6 +48,13 @@ export class InMemorySupportStore implements SupportStore {
     return c ? structuredClone(c) : null
   }
 
+  async openConversationOf(siteId: string, visitorSession: string): Promise<Conversation | null> {
+    const hit = [...this.#conversations.values()]
+      .filter((c) => c.siteId === siteId && c.visitorSession === visitorSession && c.state !== 'closed')
+      .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())[0]
+    return hit ? structuredClone(hit) : null
+  }
+
   async messages(conversationId: string): Promise<Message[]> {
     return this.#messages
       .filter((m) => m.conversationId === conversationId)

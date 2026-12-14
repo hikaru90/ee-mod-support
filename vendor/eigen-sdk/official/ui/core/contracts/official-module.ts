@@ -94,6 +94,15 @@ export const officialModuleJson = z
      * `ports(ctx)` returns (from release.json's `ports`). Absent in bundles built before ports existed.
      */
     ports: z.array(z.string().min(3)).max(32).optional(),
+    /**
+     * plan/phase-support.md §7: the module serves a public visitor surface under `/pub/<id>/…`
+     * (no sign-in; contracts/sdk/official/public.ts). `static` lists the files served at
+     * `/pub/<id>/static/<name>`, exactly the keys of the surface's `static`. Absent = no public surface.
+     */
+    public: z
+      .object({ static: z.array(z.string().regex(/^[a-z0-9][a-z0-9._-]*$/)).max(8) })
+      .strict()
+      .optional(),
   })
   .strict()
   .superRefine((json, ctx) => {
@@ -217,6 +226,12 @@ export type OfficialModuleDefinition = {
   ports?: (ctx: unknown) => Record<string, unknown> | Promise<Record<string, unknown>>
   /** §11: the module's embeds (exactly module.json's `embeds`, by name). */
   embeds?: ModuleEmbedEntry[]
+  /**
+   * plan/phase-support.md §7: the public visitor surface (`PublicSurface` of
+   * contracts/sdk/official/public.ts), built once per loaded version with the module context.
+   * Present exactly when module.json has `public`.
+   */
+  publicSurface?: (ctx: unknown) => unknown | Promise<unknown>
   /** Background work (ticks, subscriptions). Called after the tools are registered, with the module context. */
   start?: (ctx: unknown) => void | Promise<void>
   /** Undo `start` before a swap or rollback: clear timers, close subscriptions. */

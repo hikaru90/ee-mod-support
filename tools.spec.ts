@@ -3,6 +3,7 @@ import { toolErrorCode, type ToolContext, type ToolDescriptor } from 'eigen-sdk/
 import { supportManifest } from './manifest'
 import { InMemorySupportStore } from './memory-store'
 import { conversation, site } from './store-contract'
+import { createMemoryFeed, type VisitorEvent } from './feed'
 import { createSupportTools, originOf, type SupportDeps } from './tools'
 import { SUPPORT_TOOL_NAMES, type SupportEvent } from './types'
 
@@ -19,12 +20,15 @@ let emitted: Array<{ type: SupportEvent; payload: Record<string, unknown> }>
 let filed: Array<{ by: string; input: unknown }>
 let tools: Map<string, ToolDescriptor>
 let n: number
+let fed: Array<{ conversationId: string; event: VisitorEvent }>
 
 beforeEach(() => {
   store = new InMemorySupportStore()
   emitted = []
   filed = []
   n = 0
+  fed = []
+  const feed = createMemoryFeed()
   const deps: SupportDeps = {
     now: () => NOW,
     store,
@@ -42,6 +46,7 @@ beforeEach(() => {
       { id: 'ben', name: 'Ben', roles: ['member'] },
       { id: 'ada', name: 'Ada', roles: ['admin'] },
     ],
+    feed: { publish: async (conversationId, event) => void fed.push({ conversationId, event }), subscribe: feed.subscribe },
     fileToWiki: async (ctx, input) => {
       filed.push({ by: ctx.principal.id, input })
       return { slug: 'sso' }
@@ -112,6 +117,15 @@ describe('the desk', () => {
     expect(emitted.at(-1)).toEqual({ type: 'support.closed', payload: { conversationId: c.id, by: 'ben', tier: 'visitor' } })
     await refused(run('support.close', BEN, { conversationId: c.id }), 'data_conflict', /closed already/)
     await refused(run('support.take_over', ANNA, { conversationId: c.id }), 'data_conflict', /closed/)
+    // The visitor saw each step live (feed.ts), once.
+    expect(fed.map((f) => [f.conversationId, f.event.type])).toEqual([
+      [c.id, 'person_joined'],
+      [c.id, 'message'],
+      [c.id, 'person_left'],
+      [c.id, 'closed'],
+    ])
+    expect(fed[0].event).toEqual({ type: 'person_joined', name: 'Anna' })
+    expect(fed[1].event).toEqual({ type: 'message', id: message.id, author: 'person', authorName: 'Anna', text: 'Hi, Anna here.', sources: [], at: NOW.toISOString() })
   })
 
   it('only a person takes over or replies; an admin may hand back or close someone else’s', async () => {

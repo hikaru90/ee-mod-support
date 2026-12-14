@@ -71,6 +71,21 @@ export function describeSupportStore(name: string, fresh: () => Promise<SupportS
       await expect(s.addConversation(conversation('nope'))).rejects.toThrow()
     })
 
+    it('openConversationOf: the newest not-closed conversation of that session on that site', async () => {
+      const s = await fresh()
+      await s.addSite(site('s'))
+      await s.addSite(site('t'))
+      expect(await s.openConversationOf('s', 'h1')).toBeNull()
+      await s.addConversation(conversation('s', { visitorSession: 'h1', state: 'closed', closedAt: later(1), startedAt: later(9) }))
+      const old = await s.addConversation(conversation('s', { visitorSession: 'h1', startedAt: later(1) }))
+      const now = await s.addConversation(conversation('s', { visitorSession: 'h1', state: 'waiting', startedAt: later(2) }))
+      await s.addConversation(conversation('t', { visitorSession: 'h1', startedAt: later(5) }))
+      await s.addConversation(conversation('s', { visitorSession: 'h2', startedAt: later(5) }))
+      expect((await s.openConversationOf('s', 'h1'))!.id).toBe(now.id)
+      await s.updateConversation(now.id, { state: 'closed', closedAt: later(3) })
+      expect((await s.openConversationOf('s', 'h1'))!.id).toBe(old.id)
+    })
+
     it('updateConversation keeps holder ⇔ with_person and closedAt ⇔ closed', async () => {
       const s = await fresh()
       await s.addSite(site('s'))
