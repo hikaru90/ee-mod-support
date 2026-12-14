@@ -100,8 +100,8 @@ export type Conversation = {
   closedAt: Date | null
 }
 
-/** A source an AI answer rests on (a website page, a Drive file, a wiki page). */
-export type MessageSource = { kind: 'website' | 'drive' | 'wiki'; ref: string; title: string; url: string | null }
+/** A source an AI answer rests on (a website page, a Drive file, a wiki page, a desk answer a person filed). */
+export type MessageSource = { kind: 'website' | 'drive' | 'wiki' | 'desk'; ref: string; title: string; url: string | null }
 
 export type Message = {
   id: string

@@ -44,11 +44,9 @@ export type SupportDeps = {
   newSiteId: () => string
   /** The company's people (names for the desk; duty must name members). */
   members: () => Promise<ModuleMember[]>
-  /** brain.wiki_file_answer as the caller (permission and audit as theirs). */
-  fileToWiki: (ctx: ToolContext, input: { question: string; answer: string; citations: Citation[] }) => Promise<unknown>
+  /** Saves a person's answer into the module's desk answers (embedded, searched by the pipeline, plan §3.3). */
+  fileDeskAnswer: (ctx: ToolContext, input: { question: string; answer: string; gapId: string | null }) => Promise<{ id: string }>
 }
-
-export type Citation = { page: string } | { item: string }
 
 const MEMBERS = { roles: ['admin', 'member'] }
 const ADMIN = { roles: ['admin'] }
@@ -201,12 +199,10 @@ const listInput = z
 const conversationInput = z.object({ conversationId: id }).strict()
 const replyInput = z.object({ conversationId: id, text: z.string().trim().min(1).max(10_000) }).strict()
 
-const citationInput = z.union([z.object({ page: z.string().min(1).max(200) }).strict(), z.object({ item: z.string().min(1).max(200) }).strict()])
 const fileAnswerInput = z
   .object({
     question: z.string().trim().min(1).max(2_000),
     answer: z.string().trim().min(1).max(20_000),
-    citations: z.array(citationInput).min(1).max(20).describe('The wiki pages ({"page": slug}) and/or sources ({"item": id}) the answer rests on (shared with the whole company).'),
     gapId: id.optional().describe('The knowledge gap this answers; it is marked answered once filed.'),
   })
   .strict()
@@ -414,10 +410,10 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       name: 'support.file_answer',
       module: SUPPORT_MODULE_ID,
       summary:
-        'File an answer into the company wiki (brain.wiki_file_answer, as you), so the AI answers it next time, citing the wiki pages or sources it rests on. With gapId, that knowledge gap is marked answered.',
+        'File an answer into Support’s desk answers (the support knowledge the AI searches, not the wiki), so the AI answers it next time. With gapId, that knowledge gap is marked answered.',
       auditClass: 'mutate',
       approvalRisk: 'internal',
-      activity: () => 'Filed a support answer into the wiki',
+      activity: () => 'Filed a support desk answer',
       permission: MEMBERS,
       inputSchema: fileAnswerInput,
       handler: async (ctx, input) => {
@@ -428,7 +424,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
           if (!g) throw toolRefusal('data_not_found', `No knowledge gap ${i.gapId}.`)
           if (g.answeredAt) throw toolRefusal('data_conflict', 'This knowledge gap is answered already.')
         }
-        const filed = await d.fileToWiki(ctx, { question: i.question, answer: i.answer, citations: i.citations })
+        const filed = await d.fileDeskAnswer(ctx, { question: i.question, answer: i.answer, gapId: i.gapId ?? null })
         const gap = i.gapId ? gapWire(await d.store.answerGap(i.gapId, ctx.principal.id, d.now())) : null
         return { filed, gap }
       },

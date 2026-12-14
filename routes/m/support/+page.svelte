@@ -2,14 +2,14 @@
   /* eslint-disable svelte/no-navigation-without-resolve -- filters and the picked chat live in the query string */
   import Settings from '@lucide/svelte/icons/settings'
   import { messageFns } from 'eigen-sdk/official'
-  import { Button, docTitle, enhance, ErrorNotice, Input, Label, PageFrame, PageHeader, resolve, StatusPill, Textarea, uiLocale, type PageProps } from 'eigen-sdk/official/ui'
+  import { Button, docTitle, enhance, ErrorNotice, Label, PageFrame, PageHeader, resolve, StatusPill, Textarea, uiLocale, type PageProps } from 'eigen-sdk/official/ui'
   import { supportMessages } from '../../../messages'
   import type { ConversationView, MessageView } from '../../../page-server'
   import type { actions, load } from './+page.server'
 
   /**
    * The Support desk: the chats (filter by state, who, mood), the picked chat with take over / reply /
-   * hand back / close, and the knowledge gaps to answer into the wiki. Every button is a support.* tool.
+   * hand back / close, and the knowledge gaps to answer into the desk answers. Every button is a support.* tool.
    */
   let { data, form }: PageProps<typeof load, typeof actions> = $props()
 
@@ -192,9 +192,6 @@
                   <input type="hidden" name="question" value={g.question} />
                   <Label for={`answer-${g.id}`}>{m.support_answer_label()}</Label>
                   <Textarea id={`answer-${g.id}`} name="answer" rows={3} required />
-                  <Label for={`page-${g.id}`}>{m.support_citation_label()}</Label>
-                  <Input id={`page-${g.id}`} name="page" required />
-                  <p class="text-xs text-muted-foreground">{m.support_citation_help()}</p>
                   <Button type="submit" size="sm">{m.support_file_answer()}</Button>
                 </form>
               </details>

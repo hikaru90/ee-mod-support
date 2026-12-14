@@ -12,8 +12,10 @@ gaps), settings (`/m/support/settings`: duty, rules, websites with allowed origi
 knowledge sources), every action as a `support.*` registry tool, the module's tables, the duty and
 escalation rules, and the Jev decision kinds.
 
-Not yet: the visitor side (widget, public endpoints, the answering pipeline, escalation pushes,
-retention). It needs the core's public visitor surface (plan §7).
+The answering pipeline (`pipeline/`): one fixed run per visitor message (Jev understands → search
+over the allowlisted knowledge → Jev answerable → the LLM writes → Jev answer_safe → escalation rules),
+idempotent per step; escalation pushes, pickup timeout, desk answers, cost cap, retention, and the
+knowledge index refresh, on the module's tick.
 
 ## Layout
 
@@ -26,6 +28,7 @@ retention). It needs the core's public visitor surface (plan §7).
 | `escalation.ts` | escalate or not: plain rules over Jev's answers (free tiers never) |
 | `decision-kinds.ts` | the Jev kinds (`support.message_intent`, `.message_area`, `.mood`, `.urgency`, `.answerable`, `.answer_safe`, `.needs_person`) as plain specs |
 | `db-store.ts`, `memory-store.ts`, `store-contract.ts` | storage over `mod_support` and in memory, one contract spec for both |
+| `pipeline/` | the answering pipeline: `run.ts` (one message), `knowledge.ts` (allowlist index + search), `escalate.ts`, `chores.ts` (tick), `text.ts` (prompt, guardrails, visitor notices en+de), `store.ts`, `live.ts` (SDK wiring) |
 | `migrations/` | the module's own schema |
 | `routes/`, `page-server.ts`, `messages.ts` | the pages (clients of the tools) and their copy (en, de) |
 | `published/shell.ts` | route, icon, blurb and events for the core's shell |
