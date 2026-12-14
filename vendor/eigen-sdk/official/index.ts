@@ -28,6 +28,7 @@ export * from './dashboard'
 export { bindOfficialHost, officialHost, OFFICIAL_HOST_FORMAT, type OfficialHost } from './host'
 export * from './auth'
 export * from './oauth'
+export * from './public'
 export * from './pages'
 export * from './shell'
 // Wave 3a (the makers' hub modules): route types, hub services, the trace / contribute wires, the OAuth relay.

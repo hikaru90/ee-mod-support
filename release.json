@@ -1,6 +1,6 @@
 {
   "id": "support",
   "version": "0.1.0",
-  "coreApi": "^1.0.0",
+  "coreApi": "^1.1.0",
   "mounts": [{ "prefix": "/m/support", "kind": "page" }]
 }
