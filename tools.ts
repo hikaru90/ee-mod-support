@@ -1,0 +1,729 @@
+import { z } from 'zod'
+import { toolRefusal, type ModuleMember, type ToolContext, type ToolDescriptor } from 'eigen-sdk/official'
+import { assertOverride, assertSlot, whoIsOnDuty } from './duty'
+import { reachesPerson } from './escalation'
+import {
+  CONVERSATION_STATES,
+  DEFAULT_STYLE,
+  LAUNCHER_ICONS,
+  LAUNCHER_POSITIONS,
+  MOODS,
+  SUPPORT_MODULE_ID,
+  TIERS,
+  type Conversation,
+  type Gap,
+  type Message,
+  type Site,
+  type SiteView,
+  type SupportEvent,
+  type SupportStore,
+} from './types'
+
+/**
+ * Support's registry tools (plan §5): the desk page, settings page, CLI, MCP and the agent reach the
+ * same. Everything a person on the team does is here; the visitor side (widget, answering) is not.
+ *
+ * Who may do what:
+ *  - every member reads the desk and works conversations (take over, reply, hand back, close, file);
+ *  - only a person takes a conversation over and replies in it (the visitor sees a person join);
+ *  - a member sets their own duty override ("I'm covering"); admins set anyone's, and the weekly duty,
+ *    rules, sites, style and knowledge sources;
+ *  - a site's identity-signing secret is shown only to a person at the keyboard (never the agent, a
+ *    co-worker, or a person's assistant conversation): on create, rotate and reveal.
+ */
+
+export type SupportDeps = {
+  now: () => Date
+  store: SupportStore
+  emit: (type: SupportEvent, payload: Record<string, unknown>) => Promise<void>
+  /** Seals / opens a site's secret with the host seal (ctx.secrets). */
+  sealSecret: (siteId: string, secret: string) => Promise<string>
+  openSecret: (siteId: string, sealed: string) => Promise<string>
+  /** A new random secret and a new public site id. */
+  newSecret: () => string
+  newSiteId: () => string
+  /** The company's people (names for the desk; duty must name members). */
+  members: () => Promise<ModuleMember[]>
+  /** brain.wiki_file_answer as the caller (permission and audit as theirs). */
+  fileToWiki: (ctx: ToolContext, input: { question: string; answer: string; citations: Citation[] }) => Promise<unknown>
+}
+
+export type Citation = { page: string } | { item: string }
+
+const MEMBERS = { roles: ['admin', 'member'] }
+const ADMIN = { roles: ['admin'] }
+
+const none = z.object({}).strict()
+const id = z.string().min(1).max(200)
+
+/** The person a desk action is for: only a person takes over and replies. */
+function personOf(ctx: ToolContext, what: string): string {
+  if (ctx.principal.kind !== 'human') throw toolRefusal('permission_denied', `Only a person ${what}; this principal acts for no one.`)
+  return ctx.principal.id
+}
+
+/** A person at the keyboard: a human principal, not acting through an agent or an assistant conversation. */
+function atTheKeyboard(ctx: ToolContext): boolean {
+  const p = ctx.principal
+  return p.kind === 'human' && !p.agentId && p.via !== 'brain' && !ctx.conversation
+}
+
+function requireKeyboard(ctx: ToolContext): void {
+  if (!atTheKeyboard(ctx))
+    throw toolRefusal('permission_denied', 'A site secret is shown only to a person at the keyboard, in Support settings; never to the agent or an assistant.')
+}
+
+const isAdmin = (ctx: ToolContext) => ctx.principal.roles.includes('admin')
+
+async function conversationOf(d: SupportDeps, conversationId: string): Promise<Conversation> {
+  const c = await d.store.conversation(conversationId)
+  if (!c) throw toolRefusal('data_not_found', `No support conversation ${conversationId}.`)
+  return c
+}
+
+async function siteOf(d: SupportDeps, siteId: string): Promise<Site> {
+  const s = await d.store.site(siteId)
+  if (!s) throw toolRefusal('data_not_found', `No support site ${siteId} (support.sites_list lists them).`)
+  return s
+}
+
+async function assertMembers(d: SupportDeps, ids: Iterable<string>): Promise<void> {
+  const known = new Set((await d.members()).map((m) => m.id))
+  const unknown = [...new Set(ids)].filter((x) => !known.has(x))
+  if (unknown.length) throw toolRefusal('invalid_input', `Not a member of this company: ${unknown.join(', ')}.`)
+}
+
+async function namesOf(d: SupportDeps, ids: Iterable<string | null>): Promise<Record<string, string>> {
+  const wanted = new Set([...ids].filter((x): x is string => x !== null))
+  if (!wanted.size) return {}
+  return Object.fromEntries((await d.members()).filter((m) => wanted.has(m.id)).map((m) => [m.id, m.name]))
+}
+
+/** Domain validation as a refusal the caller can act on (the message says what is wrong). */
+function asInput<T>(run: () => T): T {
+  try {
+    return run()
+  } catch (err) {
+    throw toolRefusal('invalid_input', err instanceof Error ? err.message : String(err))
+  }
+}
+
+// ── Wire shapes ────────────────────────────────────────────────────────────────────────────────
+
+const iso = (d: Date | null) => (d ? d.toISOString() : null)
+
+const conversationWire = (c: Conversation) => ({
+  id: c.id,
+  siteId: c.siteId,
+  tier: c.tier,
+  identity: c.identity,
+  email: c.email,
+  state: c.state,
+  holderId: c.holderId,
+  area: c.area,
+  mood: c.mood,
+  language: c.language,
+  startedAt: c.startedAt.toISOString(),
+  lastMessageAt: c.lastMessageAt.toISOString(),
+  escalatedAt: iso(c.escalatedAt),
+  closedAt: iso(c.closedAt),
+})
+
+const messageWire = (m: Message) => ({
+  id: m.id,
+  author: m.author,
+  personId: m.personId,
+  text: m.text,
+  sources: m.sources,
+  decisionIds: m.decisionIds,
+  answers: m.answers,
+  at: m.at.toISOString(),
+})
+
+const gapWire = (g: Gap) => ({
+  id: g.id,
+  conversationId: g.conversationId,
+  question: g.question,
+  area: g.area,
+  foundAt: g.foundAt.toISOString(),
+  answeredAt: iso(g.answeredAt),
+  answeredBy: g.answeredBy,
+})
+
+const siteWire = (s: Site | SiteView) => ({
+  id: s.id,
+  name: s.name,
+  allowedOrigins: s.allowedOrigins,
+  style: s.style,
+  secretRotatedAt: s.secretRotatedAt.toISOString(),
+  createdAt: s.createdAt.toISOString(),
+})
+
+const conversationSchema = z.object({
+  id: z.string(),
+  siteId: z.string(),
+  tier: z.enum(TIERS),
+  identity: z.object({ userId: z.string(), email: z.string().nullable(), name: z.string().nullable() }).nullable(),
+  email: z.string().nullable(),
+  state: z.enum(CONVERSATION_STATES),
+  holderId: z.string().nullable(),
+  area: z.string().nullable(),
+  mood: z.enum(MOODS).nullable(),
+  language: z.string().nullable(),
+  startedAt: z.string(),
+  lastMessageAt: z.string(),
+  escalatedAt: z.string().nullable(),
+  closedAt: z.string().nullable(),
+})
+
+const gapSchema = z.object({
+  id: z.string(),
+  conversationId: z.string(),
+  question: z.string(),
+  area: z.string().nullable(),
+  foundAt: z.string(),
+  answeredAt: z.string().nullable(),
+  answeredBy: z.string().nullable(),
+})
+
+// ── Inputs ─────────────────────────────────────────────────────────────────────────────────────
+
+const listInput = z
+  .object({
+    states: z.array(z.enum(CONVERSATION_STATES)).optional().describe('open, waiting (waiting for us), with_person, closed. Default: all but closed.'),
+    tiers: z.array(z.enum(TIERS)).optional(),
+    areas: z.array(z.string().min(1)).optional(),
+    moods: z.array(z.enum(MOODS)).optional(),
+    limit: z.number().int().min(1).max(200).default(50),
+  })
+  .strict()
+
+const conversationInput = z.object({ conversationId: id }).strict()
+const replyInput = z.object({ conversationId: id, text: z.string().trim().min(1).max(10_000) }).strict()
+
+const citationInput = z.union([z.object({ page: z.string().min(1).max(200) }).strict(), z.object({ item: z.string().min(1).max(200) }).strict()])
+const fileAnswerInput = z
+  .object({
+    question: z.string().trim().min(1).max(2_000),
+    answer: z.string().trim().min(1).max(20_000),
+    citations: z.array(citationInput).min(1).max(20).describe('The wiki pages ({"page": slug}) and/or sources ({"item": id}) the answer rests on (shared with the whole company).'),
+    gapId: id.optional().describe('The knowledge gap this answers; it is marked answered once filed.'),
+  })
+  .strict()
+
+const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$|^24:00$/, 'a time as HH:MM')
+const DAY = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'a day as YYYY-MM-DD')
+const slotInput = z
+  .object({ personId: id, weekday: z.number().int().min(1).max(7).describe('1 = Monday … 7 = Sunday'), start: HHMM, end: HHMM, timeZone: z.string().min(1) })
+  .strict()
+const dutySetInput = z.object({ defaultPersonId: id.nullable(), slots: z.array(slotInput).max(200) }).strict()
+const overrideInput = z.union([
+  z.object({ add: z.object({ personId: id.optional().describe('Default: you.'), from: DAY, to: DAY, timeZone: z.string().min(1) }).strict() }).strict(),
+  z.object({ remove: id }).strict(),
+])
+const whoInput = z.object({ at: z.string().datetime({ offset: true }).optional().describe('ISO instant; default now.') }).strict()
+
+/** An origin the widget may run on: https (or http on localhost), no path, normalised (`https://k.de`). */
+export function originOf(raw: string): string {
+  let u: URL
+  try {
+    u = new URL(raw.trim())
+  } catch {
+    throw new Error(`"${raw}" is not an origin (like https://example.com)`)
+  }
+  const local = u.hostname === 'localhost' || u.hostname === '127.0.0.1'
+  if (u.protocol !== 'https:' && !(local && u.protocol === 'http:')) throw new Error(`"${raw}": the widget runs on https sites only (http only on localhost)`)
+  if ((u.pathname !== '/' && u.pathname !== '') || u.search || u.hash || u.username || u.password) throw new Error(`"${raw}" has more than an origin; give scheme and host only (like https://example.com)`)
+  return u.origin
+}
+
+const originsInput = z.array(z.string().min(1).max(300)).max(50)
+const siteCreateInput = z.object({ name: z.string().trim().min(1).max(100), allowedOrigins: originsInput }).strict()
+const siteUpdateInput = z.object({ siteId: id, name: z.string().trim().min(1).max(100).optional(), allowedOrigins: originsInput.optional() }).strict()
+const siteIdInput = z.object({ siteId: id }).strict()
+
+const COLOR = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'a colour as #RRGGBB')
+const styleSchema = z
+  .object({
+    accentColor: COLOR.nullable(),
+    backgroundColor: COLOR.nullable(),
+    textColor: COLOR.nullable(),
+    radius: z.number().int().min(0).max(32),
+    position: z.enum(LAUNCHER_POSITIONS),
+    launcherIcon: z.enum(LAUNCHER_ICONS),
+    botName: z.string().trim().min(1).max(40),
+    botAvatarUrl: z.string().url().startsWith('https://').nullable(),
+    greeting: z.string().trim().min(1).max(300),
+    suggestedQuestions: z.array(z.string().trim().min(1).max(120)).max(6),
+  })
+  .strict()
+const styleSetInput = z.object({ siteId: id, style: styleSchema.partial().strict().describe('Only the fields to change. A null colour or avatar = the active Brand visual set’s.') }).strict()
+
+const knowledgeSchema = z
+  .object({
+    websitePages: z.boolean().describe('The website’s published pages.'),
+    driveFolderId: z.string().min(1).nullable().describe('One Drive folder (its id); null for none.'),
+    wikiPages: z.array(z.string().min(1).max(200)).max(500).describe('Wiki pages marked for customers, by slug.'),
+  })
+  .strict()
+
+const rulesSchema = z
+  .object({
+    areas: z.array(z.string().trim().min(1).max(60)).max(30).describe('The company’s support areas (Jev picks one per message; at least two, or none to skip the area).'),
+    costCapCents: z.number().int().min(0).max(100_000).describe('AI cost cap per conversation, in cents.'),
+    retentionMonths: z.number().int().min(1).max(120),
+    bookingPageId: z.string().min(1).nullable().describe('The Calendar booking page the bot hands out; null for none.'),
+    docsUrl: z.string().url().startsWith('https://').nullable(),
+    pickupMinutes: z.number().int().min(1).max(240).describe('Minutes the person on duty has before the default person is told.'),
+  })
+  .strict()
+const rulesSetInput = rulesSchema.partial().strict()
+
+// ── Tools ──────────────────────────────────────────────────────────────────────────────────────
+
+export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescriptor[] {
+  return [
+    {
+      name: 'support.conversations_list',
+      module: SUPPORT_MODULE_ID,
+      summary:
+        'Support chats from the website, newest message first: state (open = the AI answers, waiting = waiting for us, with_person = a person holds it, closed), tier (visitor, user, pro), area, mood, who holds it. Filter by states (default: all but closed), tiers, areas, moods.',
+      auditClass: 'read',
+      permission: MEMBERS,
+      inputSchema: listInput,
+      outputSchema: z.object({ conversations: z.array(conversationSchema), people: z.record(z.string(), z.string()) }),
+      handler: async (_ctx, input) => {
+        const i = listInput.parse(input)
+        const d = await deps()
+        const states = i.states ?? CONVERSATION_STATES.filter((s) => s !== 'closed')
+        const cs = await d.store.conversations({ states, tiers: i.tiers, areas: i.areas, moods: i.moods, limit: i.limit })
+        return { conversations: cs.map(conversationWire), people: await namesOf(d, cs.map((c) => c.holderId)) }
+      },
+    },
+    {
+      name: 'support.conversation_get',
+      module: SUPPORT_MODULE_ID,
+      summary:
+        'One support chat: the visitor (tier, signed identity, email), its state and holder, every message (visitor, bot or person) with the sources an AI answer rests on and Jev’s answers about each message, and its knowledge gaps.',
+      auditClass: 'read',
+      permission: MEMBERS,
+      inputSchema: conversationInput,
+      handler: async (_ctx, input) => {
+        const { conversationId } = conversationInput.parse(input)
+        const d = await deps()
+        const c = await conversationOf(d, conversationId)
+        const [messages, gaps] = await Promise.all([d.store.messages(c.id), d.store.gaps({ open: false })])
+        return {
+          conversation: conversationWire(c),
+          messages: messages.map(messageWire),
+          gaps: gaps.filter((g) => g.conversationId === c.id).map(gapWire),
+          people: await namesOf(d, [c.holderId, ...messages.map((m) => m.personId)]),
+        }
+      },
+    },
+    {
+      name: 'support.take_over',
+      module: SUPPORT_MODULE_ID,
+      summary:
+        'Take a support chat over: you hold it, the visitor sees you joined and the bot goes quiet until you hand it back (support.hand_back). Only a person takes over. Refused when someone else holds it or it is closed.',
+      auditClass: 'mutate',
+      approvalRisk: 'internal',
+      activity: () => 'Took a support chat over',
+      permission: MEMBERS,
+      inputSchema: conversationInput,
+      outputSchema: z.object({ conversation: conversationSchema }),
+      handler: async (ctx, input) => {
+        const { conversationId } = conversationInput.parse(input)
+        const me = personOf(ctx, 'takes a support chat over')
+        const d = await deps()
+        const c = await conversationOf(d, conversationId)
+        if (c.state === 'closed') throw toolRefusal('data_conflict', 'This chat is closed.')
+        if (c.state === 'with_person') {
+          if (c.holderId === me) return { conversation: conversationWire(c) }
+          throw toolRefusal('data_conflict', 'Someone else holds this chat; they hand it back first.', { holderId: c.holderId })
+        }
+        const next = await d.store.updateConversation(c.id, { state: 'with_person', holderId: me })
+        await d.emit('support.taken_over', { conversationId: c.id, personId: me, tier: c.tier })
+        return { conversation: conversationWire(next) }
+      },
+    },
+    {
+      name: 'support.reply',
+      module: SUPPORT_MODULE_ID,
+      summary: 'Write to the visitor in a support chat you hold (support.take_over first). Your words go out as yours.',
+      auditClass: 'mutate',
+      approvalRisk: 'external',
+      activity: () => 'Replied in a support chat',
+      permission: MEMBERS,
+      inputSchema: replyInput,
+      handler: async (ctx, input) => {
+        const i = replyInput.parse(input)
+        const me = personOf(ctx, 'replies in a support chat')
+        const d = await deps()
+        const c = await conversationOf(d, i.conversationId)
+        if (c.state !== 'with_person' || c.holderId !== me) throw toolRefusal('data_conflict', 'Take the chat over first (support.take_over); only the person holding it replies.')
+        const at = d.now()
+        const m = await d.store.addMessage({ conversationId: c.id, author: 'person', personId: me, text: i.text, sources: [], decisionIds: [], answers: {}, at })
+        await d.store.updateConversation(c.id, { lastMessageAt: at })
+        return { message: messageWire(m) }
+      },
+    },
+    {
+      name: 'support.hand_back',
+      module: SUPPORT_MODULE_ID,
+      summary: 'Hand a support chat you hold back to the AI: it answers again. An admin may hand back anyone’s.',
+      auditClass: 'mutate',
+      approvalRisk: 'internal',
+      activity: () => 'Handed a support chat back to the AI',
+      permission: MEMBERS,
+      inputSchema: conversationInput,
+      outputSchema: z.object({ conversation: conversationSchema }),
+      handler: async (ctx, input) => {
+        const { conversationId } = conversationInput.parse(input)
+        const d = await deps()
+        const c = await conversationOf(d, conversationId)
+        if (c.state !== 'with_person') throw toolRefusal('data_conflict', 'Nobody holds this chat.')
+        if (c.holderId !== ctx.principal.id && !isAdmin(ctx)) throw toolRefusal('permission_denied', 'Only the person holding this chat (or an admin) hands it back.')
+        const next = await d.store.updateConversation(c.id, { state: 'open', holderId: null })
+        return { conversation: conversationWire(next) }
+      },
+    },
+    {
+      name: 'support.close',
+      module: SUPPORT_MODULE_ID,
+      summary: 'Close a support chat: done, nobody holds it, the bot stops. Refused when it is closed already.',
+      auditClass: 'mutate',
+      approvalRisk: 'internal',
+      activity: () => 'Closed a support chat',
+      permission: MEMBERS,
+      inputSchema: conversationInput,
+      outputSchema: z.object({ conversation: conversationSchema }),
+      handler: async (ctx, input) => {
+        const { conversationId } = conversationInput.parse(input)
+        const d = await deps()
+        const c = await conversationOf(d, conversationId)
+        if (c.state === 'closed') throw toolRefusal('data_conflict', 'This chat is closed already.')
+        if (c.state === 'with_person' && c.holderId !== ctx.principal.id && !isAdmin(ctx))
+          throw toolRefusal('permission_denied', 'Someone else holds this chat; they (or an admin) close it.')
+        const next = await d.store.updateConversation(c.id, { state: 'closed', holderId: null, closedAt: d.now() })
+        await d.emit('support.closed', { conversationId: c.id, by: ctx.principal.id, tier: c.tier })
+        return { conversation: conversationWire(next) }
+      },
+    },
+    {
+      name: 'support.file_answer',
+      module: SUPPORT_MODULE_ID,
+      summary:
+        'File an answer into the company wiki (brain.wiki_file_answer, as you), so the AI answers it next time, citing the wiki pages or sources it rests on. With gapId, that knowledge gap is marked answered.',
+      auditClass: 'mutate',
+      approvalRisk: 'internal',
+      activity: () => 'Filed a support answer into the wiki',
+      permission: MEMBERS,
+      inputSchema: fileAnswerInput,
+      handler: async (ctx, input) => {
+        const i = fileAnswerInput.parse(input)
+        const d = await deps()
+        if (i.gapId) {
+          const g = await d.store.gap(i.gapId)
+          if (!g) throw toolRefusal('data_not_found', `No knowledge gap ${i.gapId}.`)
+          if (g.answeredAt) throw toolRefusal('data_conflict', 'This knowledge gap is answered already.')
+        }
+        const filed = await d.fileToWiki(ctx, { question: i.question, answer: i.answer, citations: i.citations })
+        const gap = i.gapId ? gapWire(await d.store.answerGap(i.gapId, ctx.principal.id, d.now())) : null
+        return { filed, gap }
+      },
+    },
+    {
+      name: 'support.gaps_list',
+      module: SUPPORT_MODULE_ID,
+      summary: 'Knowledge gaps: questions the AI could not answer from the support knowledge, grouped by area (newest first), for the team to answer into the knowledge (support.file_answer). open: only unanswered (default).',
+      auditClass: 'read',
+      permission: MEMBERS,
+      inputSchema: z.object({ open: z.boolean().default(true) }).strict(),
+      outputSchema: z.object({ areas: z.array(z.object({ area: z.string().nullable(), gaps: z.array(gapSchema) })) }),
+      handler: async (_ctx, input) => {
+        const { open } = z.object({ open: z.boolean().default(true) }).strict().parse(input)
+        const d = await deps()
+        const groups = new Map<string | null, Gap[]>()
+        for (const g of await d.store.gaps({ open })) groups.set(g.area, [...(groups.get(g.area) ?? []), g])
+        const areas = [...groups.entries()]
+          .sort(([a], [b]) => (a === null ? 1 : b === null ? -1 : a.localeCompare(b)))
+          .map(([area, gaps]) => ({ area, gaps: gaps.map(gapWire) }))
+        return { areas }
+      },
+    },
+    {
+      name: 'support.duty_get',
+      module: SUPPORT_MODULE_ID,
+      summary: 'Support duty: the default person (told when nobody on duty picks up in time), the weekly slots (weekday 1 = Monday, HH:MM–HH:MM in a time zone), the date-range overrides ("covering"), and the members who can be put on duty.',
+      auditClass: 'read',
+      permission: MEMBERS,
+      inputSchema: none,
+      handler: async (_ctx, input) => {
+        none.parse(input)
+        const d = await deps()
+        const duty = await d.store.duty()
+        return {
+          ...duty,
+          overrides: duty.overrides.map((o) => ({ ...o, createdAt: o.createdAt.toISOString() })),
+          people: await namesOf(d, [duty.defaultPersonId, ...duty.slots.map((s) => s.personId), ...duty.overrides.map((o) => o.personId)]),
+          /** Everyone who can be put on duty (the settings page's person picker). */
+          members: (await d.members()).map((m) => ({ id: m.id, name: m.name })),
+        }
+      },
+    },
+    {
+      name: 'support.duty_set',
+      module: SUPPORT_MODULE_ID,
+      summary:
+        'Set support duty: the default person and every weekly slot (replaces all slots; overrides stay). A slot: personId, weekday (1 = Monday … 7 = Sunday), start and end as HH:MM (end exclusive, 24:00 allowed), timeZone (IANA, e.g. Europe/Berlin). Everyone named must be a member.',
+      auditClass: 'mutate',
+      approvalRisk: 'internal',
+      activity: () => 'Set the support duty',
+      permission: ADMIN,
+      inputSchema: dutySetInput,
+      handler: async (_ctx, input) => {
+        const i = dutySetInput.parse(input)
+        const d = await deps()
+        const slots = i.slots.map((s) => ({ ...s, weekday: s.weekday as 1 | 2 | 3 | 4 | 5 | 6 | 7 }))
+        asInput(() => slots.forEach((s) => assertSlot(s)))
+        await assertMembers(d, [...(i.defaultPersonId ? [i.defaultPersonId] : []), ...slots.map((s) => s.personId)])
+        const duty = await d.store.setDuty(i.defaultPersonId, slots)
+        return { ...duty, overrides: duty.overrides.map((o) => ({ ...o, createdAt: o.createdAt.toISOString() })) }
+      },
+    },
+    {
+      name: 'support.duty_override',
+      module: SUPPORT_MODULE_ID,
+      summary:
+        'Cover support duty for a while, or stop covering: {"add": {from, to, timeZone, personId?}} puts a person on duty all day from `from` through `to` (YYYY-MM-DD, in timeZone), ahead of the weekly slots; {"remove": overrideId} removes one. You cover for yourself; an admin may set it for anyone.',
+      auditClass: 'mutate',
+      approvalRisk: 'internal',
+      activity: (input) => ((input as { remove?: string }).remove ? 'Removed a support duty override' : 'Added a support duty override'),
+      permission: MEMBERS,
+      inputSchema: overrideInput,
+      handler: async (ctx, input) => {
+        const i = overrideInput.parse(input)
+        const d = await deps()
+        if ('remove' in i) {
+          const o = (await d.store.duty()).overrides.find((x) => x.id === i.remove)
+          if (!o) throw toolRefusal('data_not_found', `No duty override ${i.remove}.`)
+          if (o.personId !== ctx.principal.id && !isAdmin(ctx)) throw toolRefusal('permission_denied', 'Only the person covering (or an admin) removes this override.')
+          await d.store.removeOverride(o.id)
+          return { removed: o.id }
+        }
+        const personId = i.add.personId ?? personOf(ctx, 'covers support duty')
+        if (personId !== ctx.principal.id && !isAdmin(ctx)) throw toolRefusal('permission_denied', 'You set an override for yourself; an admin sets one for someone else.')
+        const o = { personId, from: i.add.from, to: i.add.to, timeZone: i.add.timeZone, createdBy: ctx.principal.id, createdAt: d.now() }
+        asInput(() => assertOverride(o))
+        await assertMembers(d, [personId])
+        const added = await d.store.addOverride(o)
+        return { added: { ...added, createdAt: added.createdAt.toISOString() } }
+      },
+    },
+    {
+      name: 'support.who_is_on_duty',
+      module: SUPPORT_MODULE_ID,
+      summary:
+        'Who is on support duty now (or at `at`): the person and whether by an override or a weekly slot, until when; the default person as fallback; and, when nobody is on duty, when the next slot or override begins (within 8 days).',
+      auditClass: 'read',
+      permission: MEMBERS,
+      inputSchema: whoInput,
+      handler: async (_ctx, input) => {
+        const i = whoInput.parse(input)
+        const d = await deps()
+        const duty = await d.store.duty()
+        const a = whoIsOnDuty(i.at ? new Date(i.at) : d.now(), duty.slots, duty.overrides, duty.defaultPersonId)
+        return {
+          onDuty: a.onDuty ? { ...a.onDuty, until: a.onDuty.until.toISOString() } : null,
+          fallback: a.fallback,
+          nextAt: iso(a.nextAt),
+          people: await namesOf(d, [a.onDuty?.personId ?? null, a.fallback]),
+        }
+      },
+    },
+    {
+      name: 'support.sites_list',
+      module: SUPPORT_MODULE_ID,
+      summary: 'The websites the support chat runs on: id (the public data-site of the widget line), name, allowed origins, style, when the secret was last rotated. Never the secret.',
+      auditClass: 'read',
+      permission: MEMBERS,
+      inputSchema: none,
+      handler: async (_ctx, input) => {
+        none.parse(input)
+        const d = await deps()
+        return { sites: (await d.store.sites()).map(siteWire) }
+      },
+    },
+    {
+      name: 'support.site_create',
+      module: SUPPORT_MODULE_ID,
+      summary:
+        'Add a website for the support chat: a name and the origins it may be embedded on (https://example.com). Returns the public site id and, to a person at the keyboard only, the identity-signing secret, once (support.site_secret_reveal shows it again).',
+      auditClass: 'mutate',
+      approvalRisk: 'internal',
+      activity: (input) => `Added the support site ${(input as { name?: string }).name ?? ''}`.trim(),
+      permission: ADMIN,
+      inputSchema: siteCreateInput,
+      handler: async (ctx, input) => {
+        const i = siteCreateInput.parse(input)
+        const d = await deps()
+        const allowedOrigins = [...new Set(asInput(() => i.allowedOrigins.map(originOf)))]
+        const siteId = d.newSiteId()
+        const secret = d.newSecret()
+        const at = d.now()
+        const site = await d.store.addSite({ id: siteId, name: i.name, allowedOrigins, style: DEFAULT_STYLE, secretSealed: await d.sealSecret(siteId, secret), secretRotatedAt: at, createdAt: at })
+        return { site: siteWire(site), secret: atTheKeyboard(ctx) ? secret : null }
+      },
+    },
+    {
+      name: 'support.site_update',
+      module: SUPPORT_MODULE_ID,
+      summary: 'Rename a support site or replace its allowed origins (https://example.com; the chat refuses to open inside any other site).',
+      auditClass: 'mutate',
+      approvalRisk: 'internal',
+      activity: () => 'Changed a support site',
+      permission: ADMIN,
+      inputSchema: siteUpdateInput,
+      handler: async (_ctx, input) => {
+        const i = siteUpdateInput.parse(input)
+        const d = await deps()
+        await siteOf(d, i.siteId)
+        const patch: Partial<Pick<Site, 'name' | 'allowedOrigins'>> = {}
+        if (i.name !== undefined) patch.name = i.name
+        if (i.allowedOrigins !== undefined) patch.allowedOrigins = [...new Set(asInput(() => i.allowedOrigins!.map(originOf)))]
+        return { site: siteWire(await d.store.updateSite(i.siteId, patch)) }
+      },
+    },
+    {
+      name: 'support.site_secret_rotate',
+      module: SUPPORT_MODULE_ID,
+      summary:
+        'Make a new identity-signing secret for a support site and show it once: the old one stops working at once, so the company’s app must sign with the new one. A person at the keyboard only.',
+      auditClass: 'mutate',
+      approvalRisk: 'destructive',
+      activity: () => 'Rotated a support site’s secret',
+      permission: ADMIN,
+      inputSchema: siteIdInput,
+      handler: async (ctx, input) => {
+        const { siteId } = siteIdInput.parse(input)
+        requireKeyboard(ctx)
+        const d = await deps()
+        await siteOf(d, siteId)
+        const secret = d.newSecret()
+        const site = await d.store.setSiteSecret(siteId, await d.sealSecret(siteId, secret), d.now())
+        return { site: siteWire(site), secret }
+      },
+    },
+    {
+      name: 'support.site_secret_reveal',
+      module: SUPPORT_MODULE_ID,
+      summary: 'Show a support site’s identity-signing secret (the company’s app signs visitor identities with it). A person at the keyboard only; never the agent.',
+      auditClass: 'read',
+      permission: ADMIN,
+      inputSchema: siteIdInput,
+      handler: async (ctx, input) => {
+        const { siteId } = siteIdInput.parse(input)
+        requireKeyboard(ctx)
+        const d = await deps()
+        const site = await siteOf(d, siteId)
+        return { siteId, secret: await d.openSecret(siteId, site.secretSealed) }
+      },
+    },
+    {
+      name: 'support.style_get',
+      module: SUPPORT_MODULE_ID,
+      summary: 'How a site’s support chat looks: colours (null = the brand’s), corner radius, position, launcher icon, bot name and avatar, greeting, suggested first questions.',
+      auditClass: 'read',
+      permission: MEMBERS,
+      inputSchema: siteIdInput,
+      outputSchema: z.object({ siteId: z.string(), style: styleSchema }),
+      handler: async (_ctx, input) => {
+        const { siteId } = siteIdInput.parse(input)
+        const d = await deps()
+        return { siteId, style: (await siteOf(d, siteId)).style }
+      },
+    },
+    {
+      name: 'support.style_set',
+      module: SUPPORT_MODULE_ID,
+      summary:
+        'Restyle a site’s support chat: give only the fields to change (accentColor/backgroundColor/textColor #RRGGBB or null for the brand’s, radius 0–32, position bottom-right|bottom-left, launcherIcon chat|help|sparkle, botName, botAvatarUrl https or null, greeting, suggestedQuestions up to 6). The website picks it up without a redeploy.',
+      auditClass: 'mutate',
+      approvalRisk: 'public',
+      activity: () => 'Restyled a support chat',
+      permission: ADMIN,
+      inputSchema: styleSetInput,
+      outputSchema: z.object({ siteId: z.string(), style: styleSchema }),
+      handler: async (_ctx, input) => {
+        const i = styleSetInput.parse(input)
+        const d = await deps()
+        const site = await siteOf(d, i.siteId)
+        const style = styleSchema.parse({ ...site.style, ...i.style })
+        return { siteId: i.siteId, style: (await d.store.updateSite(i.siteId, { style })).style }
+      },
+    },
+    {
+      name: 'support.knowledge_sources_get',
+      module: SUPPORT_MODULE_ID,
+      summary: 'What the support AI may answer from (an allowlist, never the whole brain): the website’s published pages (on/off), one Drive folder, and wiki pages marked for customers.',
+      auditClass: 'read',
+      permission: MEMBERS,
+      inputSchema: none,
+      outputSchema: knowledgeSchema,
+      handler: async (_ctx, input) => {
+        none.parse(input)
+        return (await deps()).store.knowledgeSources()
+      },
+    },
+    {
+      name: 'support.knowledge_sources_set',
+      module: SUPPORT_MODULE_ID,
+      summary: 'Set what the support AI may answer from: websitePages (true/false), driveFolderId (one folder or null), wikiPages (slugs of wiki pages for customers). Replaces the whole allowlist.',
+      auditClass: 'mutate',
+      approvalRisk: 'public',
+      activity: () => 'Changed the support knowledge sources',
+      permission: ADMIN,
+      inputSchema: knowledgeSchema,
+      outputSchema: knowledgeSchema,
+      handler: async (_ctx, input) => {
+        const k = knowledgeSchema.parse(input)
+        return (await deps()).store.setKnowledgeSources({ ...k, wikiPages: [...new Set(k.wikiPages)] })
+      },
+    },
+    {
+      name: 'support.rules_get',
+      module: SUPPORT_MODULE_ID,
+      summary:
+        'Support rules: the support areas, AI cost cap per conversation (cents), retention (months), the booking page the bot hands out, the docs link, the pickup time before the default person is told, and which tiers can reach a person (pro only, for now).',
+      auditClass: 'read',
+      permission: MEMBERS,
+      inputSchema: none,
+      handler: async (_ctx, input) => {
+        none.parse(input)
+        const rules = await (await deps()).store.rules()
+        return { ...rules, tiers: Object.fromEntries(TIERS.map((t) => [t, { reachesPerson: reachesPerson(t) }])) }
+      },
+    },
+    {
+      name: 'support.rules_set',
+      module: SUPPORT_MODULE_ID,
+      summary:
+        'Change support rules (only the fields given): areas (at least two, or none), costCapCents, retentionMonths, bookingPageId (or null), docsUrl (https or null), pickupMinutes. Which tiers reach a person is not a setting yet: pro only.',
+      auditClass: 'mutate',
+      approvalRisk: 'internal',
+      activity: () => 'Changed the support rules',
+      permission: ADMIN,
+      inputSchema: rulesSetInput,
+      outputSchema: rulesSchema,
+      handler: async (_ctx, input) => {
+        const i = rulesSetInput.parse(input)
+        const d = await deps()
+        const next = rulesSchema.parse({ ...(await d.store.rules()), ...i })
+        if (next.areas.length === 1) throw toolRefusal('invalid_input', 'Give at least two support areas, or none.')
+        if (new Set(next.areas).size !== next.areas.length) throw toolRefusal('invalid_input', 'The support areas repeat a name.')
+        return d.store.setRules(next)
+      },
+    },
+  ]
+}

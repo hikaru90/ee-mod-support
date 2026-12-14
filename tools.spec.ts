@@ -1,0 +1,251 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { toolErrorCode, type ToolContext, type ToolDescriptor } from 'eigen-sdk/official'
+import { supportManifest } from './manifest'
+import { InMemorySupportStore } from './memory-store'
+import { conversation, site } from './store-contract'
+import { createSupportTools, originOf, type SupportDeps } from './tools'
+import { SUPPORT_TOOL_NAMES, type SupportEvent } from './types'
+
+const NOW = new Date('2026-12-14T09:30:00Z') // Monday 10:30 Berlin
+const ANNA: ToolContext = { principal: { id: 'anna', kind: 'human', roles: ['member'] }, requestId: 'r' }
+const BEN: ToolContext = { principal: { id: 'ben', kind: 'human', roles: ['member'] }, requestId: 'r' }
+const ADA: ToolContext = { principal: { id: 'ada', kind: 'human', roles: ['admin'] }, requestId: 'r' }
+const AGENT: ToolContext = { principal: { id: 'agent-1', kind: 'agent', roles: ['admin'] }, requestId: 'r' }
+/** Ada, through her assistant conversation: a person, but not at the keyboard. */
+const ADA_VIA_ASSISTANT: ToolContext = { ...ADA, conversation: { agentId: 'assistant', sessionId: 's1' } }
+
+let store: InMemorySupportStore
+let emitted: Array<{ type: SupportEvent; payload: Record<string, unknown> }>
+let filed: Array<{ by: string; input: unknown }>
+let tools: Map<string, ToolDescriptor>
+let n: number
+
+beforeEach(() => {
+  store = new InMemorySupportStore()
+  emitted = []
+  filed = []
+  n = 0
+  const deps: SupportDeps = {
+    now: () => NOW,
+    store,
+    emit: async (type, payload) => void emitted.push({ type, payload }),
+    sealSecret: async (siteId, secret) => `sealed(${siteId}:${secret})`,
+    openSecret: async (siteId, sealed) => {
+      const m = /^sealed\((.+):(.+)\)$/.exec(sealed)
+      if (!m || m[1] !== siteId) throw new Error('wrong seal')
+      return m[2]
+    },
+    newSecret: () => `secret-${++n}`,
+    newSiteId: () => `site-${++n}`,
+    members: async () => [
+      { id: 'anna', name: 'Anna', roles: ['member'] },
+      { id: 'ben', name: 'Ben', roles: ['member'] },
+      { id: 'ada', name: 'Ada', roles: ['admin'] },
+    ],
+    fileToWiki: async (ctx, input) => {
+      filed.push({ by: ctx.principal.id, input })
+      return { slug: 'sso' }
+    },
+  }
+  tools = new Map(createSupportTools(async () => deps).map((t) => [t.name, t]))
+})
+
+const run = (name: string, ctx: ToolContext, input: unknown) => tools.get(name)!.handler(ctx, input) as Promise<any> // eslint-disable-line @typescript-eslint/no-explicit-any
+const refused = async (p: Promise<unknown>, code: string, message?: RegExp) => {
+  const err = await p.then(
+    () => null,
+    (e: unknown) => e,
+  )
+  expect(err, 'expected a refusal').not.toBeNull()
+  expect(toolErrorCode(err)).toBe(code)
+  if (message) expect((err as Error).message).toMatch(message)
+}
+
+async function seeded(over: Parameters<typeof conversation>[1] = {}) {
+  await store.addSite(site('s'))
+  return store.addConversation(conversation('s', over))
+}
+
+describe('the tool list', () => {
+  it('is exactly the manifest’s, each support.*, every write with an activity line and an approval risk', () => {
+    expect([...tools.keys()].sort()).toEqual([...SUPPORT_TOOL_NAMES].sort())
+    expect(supportManifest.tools.sort()).toEqual([...SUPPORT_TOOL_NAMES].sort())
+    for (const t of tools.values()) {
+      expect(t.module).toBe('support')
+      if (t.auditClass !== 'read') {
+        expect(t.activity, t.name).toBeTypeOf('function')
+        expect(t.approvalRisk, t.name).toBeDefined()
+      }
+    }
+  })
+})
+
+describe('the desk', () => {
+  it('lists all but closed by default, filters, and names holders', async () => {
+    const c = await seeded({ state: 'with_person', holderId: 'anna', tier: 'pro', identity: { userId: 'u', email: null, name: null } })
+    await store.addConversation(conversation('s', { state: 'closed', closedAt: NOW }))
+    const out = await run('support.conversations_list', ANNA, {})
+    expect(out.conversations.map((x: { id: string }) => x.id)).toEqual([c.id])
+    expect(out.people).toEqual({ anna: 'Anna' })
+    expect((await run('support.conversations_list', ANNA, { states: ['closed'] })).conversations).toHaveLength(1)
+    expect((await run('support.conversations_list', ANNA, { tiers: ['visitor'] })).conversations).toHaveLength(0)
+  })
+
+  it('take over → reply → hand back → close, with events', async () => {
+    const c = await seeded({ state: 'waiting', escalatedAt: NOW })
+    expect((await run('support.take_over', ANNA, { conversationId: c.id })).conversation).toMatchObject({ state: 'with_person', holderId: 'anna' })
+    expect(emitted).toEqual([{ type: 'support.taken_over', payload: { conversationId: c.id, personId: 'anna', tier: 'visitor' } }])
+    // Taking over again is a no-op for the holder, refused for anyone else.
+    await run('support.take_over', ANNA, { conversationId: c.id })
+    expect(emitted).toHaveLength(1)
+    await refused(run('support.take_over', BEN, { conversationId: c.id }), 'data_conflict', /Someone else holds/)
+
+    const { message } = await run('support.reply', ANNA, { conversationId: c.id, text: 'Hi, Anna here.' })
+    expect(message).toMatchObject({ author: 'person', personId: 'anna', text: 'Hi, Anna here.' })
+    await refused(run('support.reply', BEN, { conversationId: c.id, text: 'me too' }), 'data_conflict', /Take the chat over first/)
+
+    await refused(run('support.hand_back', BEN, { conversationId: c.id }), 'permission_denied')
+    expect((await run('support.hand_back', ANNA, { conversationId: c.id })).conversation).toMatchObject({ state: 'open', holderId: null })
+    await refused(run('support.hand_back', ANNA, { conversationId: c.id }), 'data_conflict', /Nobody holds/)
+
+    expect((await run('support.close', BEN, { conversationId: c.id })).conversation).toMatchObject({ state: 'closed', closedAt: NOW.toISOString() })
+    expect(emitted.at(-1)).toEqual({ type: 'support.closed', payload: { conversationId: c.id, by: 'ben', tier: 'visitor' } })
+    await refused(run('support.close', BEN, { conversationId: c.id }), 'data_conflict', /closed already/)
+    await refused(run('support.take_over', ANNA, { conversationId: c.id }), 'data_conflict', /closed/)
+  })
+
+  it('only a person takes over or replies; an admin may hand back or close someone else’s', async () => {
+    const c = await seeded()
+    await refused(run('support.take_over', AGENT, { conversationId: c.id }), 'permission_denied', /Only a person/)
+    await run('support.take_over', ANNA, { conversationId: c.id })
+    await refused(run('support.close', BEN, { conversationId: c.id }), 'permission_denied')
+    expect((await run('support.hand_back', ADA, { conversationId: c.id })).conversation.state).toBe('open')
+  })
+
+  it('conversation_get: messages, gaps and names; an unknown id is not found', async () => {
+    const c = await seeded()
+    const m = await store.addMessage({ conversationId: c.id, author: 'visitor', personId: null, text: 'SSO?', sources: [], decisionIds: ['d1'], answers: { 'support.message_intent': 'question' }, at: NOW })
+    await store.addGap({ conversationId: c.id, messageId: m.id, question: 'SSO?', area: 'setup', foundAt: NOW })
+    const out = await run('support.conversation_get', ANNA, { conversationId: c.id })
+    expect(out.messages).toEqual([expect.objectContaining({ text: 'SSO?', decisionIds: ['d1'], answers: { 'support.message_intent': 'question' } })])
+    expect(out.gaps).toEqual([expect.objectContaining({ question: 'SSO?', answeredAt: null })])
+    await refused(run('support.conversation_get', ANNA, { conversationId: 'nope' }), 'data_not_found')
+  })
+
+  it('file_answer files through brain.wiki_file_answer as the caller and marks the gap answered, once', async () => {
+    const c = await seeded()
+    const m = await store.addMessage({ conversationId: c.id, author: 'visitor', personId: null, text: 'SSO?', sources: [], decisionIds: [], answers: {}, at: NOW })
+    const g = await store.addGap({ conversationId: c.id, messageId: m.id, question: 'SSO?', area: 'setup', foundAt: NOW })
+    const input = { question: 'Do you do SSO?', answer: 'Yes, SAML on Pro.', citations: [{ page: 'pricing' }], gapId: g.id }
+    const out = await run('support.file_answer', ANNA, input)
+    expect(filed).toEqual([{ by: 'anna', input: { question: 'Do you do SSO?', answer: 'Yes, SAML on Pro.', citations: [{ page: 'pricing' }] } }])
+    expect(out).toMatchObject({ filed: { slug: 'sso' }, gap: { id: g.id, answeredBy: 'anna', answeredAt: NOW.toISOString() } })
+    await refused(run('support.file_answer', ANNA, input), 'data_conflict', /answered already/)
+    expect(filed).toHaveLength(1)
+    expect((await run('support.gaps_list', ANNA, {})).areas).toEqual([])
+  })
+
+  it('gaps_list groups open gaps by area, the unsorted ones last', async () => {
+    const c = await seeded()
+    const m = await store.addMessage({ conversationId: c.id, author: 'visitor', personId: null, text: 'x', sources: [], decisionIds: [], answers: {}, at: NOW })
+    await store.addGap({ conversationId: c.id, messageId: m.id, question: 'q1', area: null, foundAt: NOW })
+    await store.addGap({ conversationId: c.id, messageId: m.id, question: 'q2', area: 'setup', foundAt: NOW })
+    await store.addGap({ conversationId: c.id, messageId: m.id, question: 'q3', area: 'billing', foundAt: NOW })
+    const { areas } = await run('support.gaps_list', ANNA, {})
+    expect(areas.map((a: { area: string | null }) => a.area)).toEqual(['billing', 'setup', null])
+  })
+})
+
+describe('duty', () => {
+  const week = [1, 2, 3, 4, 5].map((weekday) => ({ personId: 'anna', weekday, start: '09:00', end: '13:00', timeZone: 'Europe/Berlin' }))
+
+  it('admins set it; who_is_on_duty reads it; members cover for themselves', async () => {
+    expect(tools.get('support.duty_set')!.permission.roles).toEqual(['admin'])
+    await run('support.duty_set', ADA, { defaultPersonId: 'ada', slots: week })
+    expect(await run('support.who_is_on_duty', BEN, {})).toEqual({
+      onDuty: { personId: 'anna', via: 'slot', until: '2026-12-14T12:00:00.000Z' },
+      fallback: 'ada',
+      nextAt: null,
+      people: { anna: 'Anna', ada: 'Ada' },
+    })
+    const { added } = await run('support.duty_override', BEN, { add: { from: '2026-12-14', to: '2026-12-14', timeZone: 'Europe/Berlin' } })
+    expect(added).toMatchObject({ personId: 'ben', createdBy: 'ben' })
+    expect((await run('support.who_is_on_duty', BEN, {})).onDuty).toMatchObject({ personId: 'ben', via: 'override' })
+    await refused(run('support.duty_override', ANNA, { remove: added.id }), 'permission_denied')
+    await refused(run('support.duty_override', ANNA, { add: { personId: 'ben', from: '2026-12-14', to: '2026-12-14', timeZone: 'Europe/Berlin' } }), 'permission_denied')
+    expect(await run('support.duty_override', BEN, { remove: added.id })).toEqual({ removed: added.id })
+    expect((await run('support.who_is_on_duty', BEN, { at: '2026-12-14T18:00:00Z' })).nextAt).toBe('2026-12-15T08:00:00.000Z')
+  })
+
+  it('refuses non-members, bad slots and bad zones as invalid input', async () => {
+    await refused(run('support.duty_set', ADA, { defaultPersonId: 'zoe', slots: [] }), 'invalid_input', /Not a member.*zoe/)
+    await refused(run('support.duty_set', ADA, { defaultPersonId: null, slots: [{ ...week[0], start: '14:00' }] }), 'invalid_input', /before its end/)
+    await refused(run('support.duty_set', ADA, { defaultPersonId: null, slots: [{ ...week[0], timeZone: 'Berlin' }] }), 'invalid_input', /time zone/)
+    await refused(run('support.duty_override', ADA, { add: { from: '2026-12-15', to: '2026-12-14', timeZone: 'Europe/Berlin' } }), 'invalid_input', /after its to/)
+  })
+})
+
+describe('sites and secrets', () => {
+  it('create normalises origins and shows the secret once to a person at the keyboard only', async () => {
+    const out = await run('support.site_create', ADA, { name: 'Shop', allowedOrigins: ['https://k.de/', 'https://k.de', 'http://localhost:5173'] })
+    expect(out.site).toMatchObject({ id: 'site-1', name: 'Shop', allowedOrigins: ['https://k.de', 'http://localhost:5173'] })
+    expect(out.secret).toBe('secret-2')
+    expect(out.site).not.toHaveProperty('secretSealed')
+    const viaAgent = await run('support.site_create', AGENT, { name: 'Docs', allowedOrigins: [] })
+    expect(viaAgent.secret).toBeNull()
+    const viaAssistant = await run('support.site_create', ADA_VIA_ASSISTANT, { name: 'Blog', allowedOrigins: [] })
+    expect(viaAssistant.secret).toBeNull()
+    expect(JSON.stringify(await run('support.sites_list', ANNA, {}))).not.toContain('secret-')
+  })
+
+  it('reveal and rotate: a person at the keyboard only; rotate replaces the secret', async () => {
+    const { site: s } = await run('support.site_create', ADA, { name: 'Shop', allowedOrigins: [] })
+    expect(await run('support.site_secret_reveal', ADA, { siteId: s.id })).toEqual({ siteId: s.id, secret: 'secret-2' })
+    for (const ctx of [AGENT, ADA_VIA_ASSISTANT, { ...ADA, principal: { ...ADA.principal, agentId: 'a1' } }]) {
+      await refused(run('support.site_secret_reveal', ctx, { siteId: s.id }), 'permission_denied', /person at the keyboard/)
+      await refused(run('support.site_secret_rotate', ctx, { siteId: s.id }), 'permission_denied', /person at the keyboard/)
+    }
+    expect((await run('support.site_secret_rotate', ADA, { siteId: s.id })).secret).toBe('secret-3')
+    expect((await run('support.site_secret_reveal', ADA, { siteId: s.id })).secret).toBe('secret-3')
+    await refused(run('support.site_secret_reveal', ADA, { siteId: 'nope' }), 'data_not_found')
+  })
+
+  it('update replaces origins; style_set merges and validates', async () => {
+    const { site: s } = await run('support.site_create', ADA, { name: 'Shop', allowedOrigins: ['https://k.de'] })
+    await refused(run('support.site_update', ADA, { siteId: s.id, allowedOrigins: ['http://k.de'] }), 'invalid_input', /https/)
+    await refused(run('support.site_update', ADA, { siteId: s.id, allowedOrigins: ['https://k.de/shop'] }), 'invalid_input', /more than an origin/)
+    expect((await run('support.site_update', ADA, { siteId: s.id, allowedOrigins: ['https://shop.k.de'] })).site.allowedOrigins).toEqual(['https://shop.k.de'])
+    const { style } = await run('support.style_set', ADA, { siteId: s.id, style: { position: 'bottom-left', accentColor: '#112233' } })
+    expect(style).toMatchObject({ position: 'bottom-left', accentColor: '#112233', botName: 'Assistant' })
+    expect((await run('support.style_get', ANNA, { siteId: s.id })).style).toEqual(style)
+    await expect(run('support.style_set', ADA, { siteId: s.id, style: { accentColor: 'red' } })).rejects.toThrow()
+  })
+})
+
+describe('rules and knowledge', () => {
+  it('rules: defaults, partial set, at least two areas, tiers read-only', async () => {
+    const r = await run('support.rules_get', ANNA, {})
+    expect(r).toMatchObject({ retentionMonths: 12, pickupMinutes: 5, tiers: { visitor: { reachesPerson: false }, user: { reachesPerson: false }, pro: { reachesPerson: true } } })
+    await refused(run('support.rules_set', ADA, { areas: ['billing'] }), 'invalid_input', /at least two/)
+    expect(await run('support.rules_set', ADA, { areas: ['billing', 'setup'], pickupMinutes: 3 })).toMatchObject({ areas: ['billing', 'setup'], pickupMinutes: 3, retentionMonths: 12 })
+    expect(tools.get('support.rules_set')!.permission.roles).toEqual(['admin'])
+    await expect(run('support.rules_set', ADA, { tiers: {} })).rejects.toThrow()
+  })
+
+  it('knowledge sources: replace the allowlist, de-duplicated', async () => {
+    expect(await run('support.knowledge_sources_set', ADA, { websitePages: false, driveFolderId: 'f1', wikiPages: ['faq', 'faq', 'pricing'] })).toEqual({
+      websitePages: false,
+      driveFolderId: 'f1',
+      wikiPages: ['faq', 'pricing'],
+    })
+  })
+})
+
+describe('originOf', () => {
+  it('keeps scheme + host (+ port) only', () => {
+    expect(originOf('https://Example.com/')).toBe('https://example.com')
+    expect(originOf('https://k.de:8443')).toBe('https://k.de:8443')
+    expect(() => originOf('k.de')).toThrow(/not an origin/)
+    expect(() => originOf('https://k.de/?x=1')).toThrow(/more than an origin/)
+  })
+})
