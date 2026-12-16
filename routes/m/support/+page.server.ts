@@ -28,13 +28,15 @@ export const load = (async ({ locals, url }) => {
   if (filter.tier) input.tiers = [filter.tier]
   if (filter.mood) input.moods = [filter.mood]
   const picked = url.searchParams.get('c')
-  const [listed, opened, gaps, rules] = await Promise.all([
+  const [listed, opened, gaps, rules, sites] = await Promise.all([
     run<Listed>(ctx, 'support.conversations_list', input),
     picked ? run<Opened>(ctx, 'support.conversation_get', { conversationId: picked }) : Promise.resolve(null),
     run<Gaps>(ctx, 'support.gaps_list', {}),
     run<RulesView>(ctx, 'support.rules_get', {}),
+    run<{ sites: unknown[] }>(ctx, 'support.sites_list', {}),
   ])
-  return { admin, me: ctx.principal.id, filter, listed, opened, gaps, replyFrom: rules.replyFrom }
+  // No site has the widget: no visitor can start a chat, so the desk says so and points to Settings.
+  return { admin, me: ctx.principal.id, filter, listed, opened, gaps, replyFrom: rules.replyFrom, hasSite: sites.sites.length > 0 }
 }) satisfies PageServerLoad
 
 const conversationAction =

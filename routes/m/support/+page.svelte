@@ -102,7 +102,17 @@
           </a>
         </li>
       {:else}
-        <li class="px-4 py-6 text-sm text-muted-foreground">{m.support_no_conversations()}</li>
+        <li class="space-y-2 px-4 py-6 text-sm text-muted-foreground" data-testid="support-conversations-empty">
+          {#if !data.hasSite}
+            <p>{m.support_no_site()}</p>
+            <Button href={resolve('/m/support/settings')} size="sm" variant="outline" data-testid="support-add-site">{m.support_no_site_action()}</Button>
+          {:else if data.filter.state || data.filter.tier || data.filter.mood}
+            <p>{m.support_no_conversations_filtered()}</p>
+            <a href={href({ state: null, tier: null, mood: null, c: null })} class="underline underline-offset-2" data-testid="support-clear-filters">{m.support_clear_filters()}</a>
+          {:else}
+            <p>{m.support_no_conversations()}</p>
+          {/if}
+        </li>
       {/each}
     </ul>
 
