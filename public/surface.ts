@@ -7,8 +7,9 @@ import type { OnVisitorMessage } from '../pipeline'
 import type { BrandColors } from '../pipeline/live'
 import type { Conversation, Message, Site, SupportEvent, SupportStore } from '../types'
 import { renderChatPage } from './chat-page'
-import { readVisitorToken, verifyIdentity, visitorSessionOf, VISITOR_HEADER } from './identity'
+import { readVisitorToken, visitorSessionOf, VISITOR_HEADER } from './identity'
 import { visitorLocale } from './messages'
+import { tierOfPlan, verifyPass, type PassKeys, type SupportPass } from './pass'
 
 /**
  * Support's public visitor surface (plan/phase-support.md §3.1, §7), under `/pub/support/…`:
@@ -24,16 +25,27 @@ import { visitorLocale } from './messages'
  *
  * The visitor is data, never a principal with rights: nothing here reaches a registry tool. The
  * visitor token travels in the `x-ee-visitor` header (the page streams events with fetch, not
- * EventSource, so the token never sits in a URL); the store keeps only its hash. The tier is fixed
- * when the conversation starts, from the signed identity verified then (identity.ts), never later.
- * A visitor whose message Jev read as spam/abuse is refused (403, neutral) for ABUSE_BLOCK_HOURS (plan §4.3).
+ * EventSource, so the token never sits in a URL); the store keeps only its hash.
+ *
+ * Two kinds of site (plan/phase-support-channels.md):
+ *  - `website`: the site's allowed origins may frame the page and call the API; every chat is tier
+ *    `visitor` (AI only). Nothing a visitor sends changes that.
+ *  - `instances`: every request carries `?pass=` (the Cloud-signed pass, pass.ts), verified against the
+ *    site's pass issuer; without a valid one nothing is served (no anonymous chat). The pass's `origins`
+ *    are the origins allowed to frame and call (the SDK host takes exact origins only, so this is the
+ *    gate, tighter than any `https:`). Tier from the pass's plan: pro → `pro`, free → `user`. The
+ *    person's name and email come from the instance with the first message, unsigned, and are kept as such.
+ *
+ * The tier is fixed when the conversation starts, never later. A visitor whose message Jev read as
+ * spam/abuse is refused (403, neutral) for ABUSE_BLOCK_HOURS (plan §4.3).
  */
 
 export type VisitorDeps = {
   now: () => Date
   store: SupportStore
   emit: (type: SupportEvent, payload: Record<string, unknown>) => Promise<void>
-  openSecret: (siteId: string, sealed: string) => Promise<string>
+  /** Cloud's pass keys by issuer and kid (pass.ts cachedPassKeys). */
+  passKeys: PassKeys
   members: () => Promise<ModuleMember[]>
   feed: Feed
   onVisitorMessage: OnVisitorMessage
@@ -66,12 +78,16 @@ async function readBody<T>(request: Request, schema: z.ZodType<T>): Promise<T | 
   return parsed.success ? parsed.data : fail(400, parsed.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; '))
 }
 
-const identityField = z.string().max(4096).nullable().optional()
-const sessionBody = z.object({ identity: identityField }).strict()
-const messageBody = z.object({ text: z.string().trim().min(1).max(MAX_TEXT), identity: identityField, language: z.string().max(35).nullable().optional() }).strict()
+const sessionBody = z.object({}).strict()
+/** The signed-in person as the instance states it (instances sites only; unsigned, shown as such). */
+const personField = z.object({ name: z.string().trim().min(1).max(200).nullable(), email: z.email().max(320).nullable() }).strict()
+const messageBody = z
+  .object({ text: z.string().trim().min(1).max(MAX_TEXT), language: z.string().max(35).nullable().optional(), person: personField.optional() })
+  .strict()
 // consent: the page sends it only from the form under the consent line (plan §2.4).
 const emailBody = z.object({ email: z.string().trim().max(320).pipe(z.email()), consent: z.literal(true) }).strict()
 const REFUSED = 'This chat is not available right now.'
+const passParam = (url: URL) => url.searchParams.get('pass')
 const LANG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/
 
 /** What the visitor sees of a message: never a person's id, Jev's answers or decision ids. */
@@ -116,15 +132,25 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
     return (await deps()).store.site(id)
   }
 
-  /** The site and visitor every API call needs; a Response when one is missing or the visitor is refused. */
-  async function visitorCall(event: PublicRequestEvent): Promise<{ d: VisitorDeps; site: Site; token: string } | Response> {
+  /** An instances site's pass from `?pass=`, verified; null on a website. A Response when it doesn't verify. */
+  async function passFor(d: VisitorDeps, site: Site, url: URL): Promise<SupportPass | null | Response> {
+    if (site.kind === 'website') return null
+    if (!site.passIssuer) throw new Error(`support: instances site ${site.id} has no pass issuer`)
+    const check = await verifyPass(passParam(url), site.passIssuer, d.passKeys, d.now())
+    return check.ok ? check.pass : fail(403, `This chat is for eigenEnterprise customers and needs a valid pass from your instance: ${check.reason}.`)
+  }
+
+  /** The site, pass and visitor every API call needs; a Response when one is missing or the visitor is refused. */
+  async function visitorCall(event: PublicRequestEvent): Promise<{ d: VisitorDeps; site: Site; token: string; pass: SupportPass | null } | Response> {
     const site = await siteOf(event.url)
     if (!site) return fail(404, 'No such site.')
+    const d = await deps()
+    const pass = await passFor(d, site, event.url)
+    if (pass instanceof Response) return pass
     const token = event.visitor.visitorToken
     if (!token) return fail(401, 'Start a session first (POST /api/session).')
-    const d = await deps()
     if (await refused(d, token)) return fail(403, REFUSED)
-    return { d, site, token }
+    return { d, site, token, pass }
   }
 
   /** Whether the visitor is refused after spam/abuse (stored, plan §4.3). */
@@ -135,8 +161,16 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
     return Object.fromEntries((await d.members()).map((m) => [m.id, m.name]))
   }
 
-  async function tierFor(d: VisitorDeps, site: Site, identity: string | null | undefined) {
-    return verifyIdentity(identity, await d.openSecret(site.id, site.secretSealed), d.now())
+  /** A website chat is always `visitor`; an instances chat's tier is its pass's plan. */
+  const tierFor = (pass: SupportPass | null) => (pass ? tierOfPlan(pass.plan) : 'visitor')
+
+  /** Who may frame the page and call the API: a website's own origins; an instances site's verified pass's (none without one). */
+  async function originsFor(url: URL): Promise<readonly string[]> {
+    const site = await siteOf(url)
+    if (!site) return []
+    if (site.kind === 'website') return site.allowedOrigins
+    const pass = await passFor(await deps(), site, url)
+    return pass && !(pass instanceof Response) ? pass.origins : []
   }
 
   /** Runs the pipeline without holding the visitor's request; a failure is logged loudly (ids only, never text). */
@@ -149,7 +183,7 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
   return definePublicSurface({
     rateLimit: RATE_LIMIT,
     visitorToken: (request) => readVisitorToken(request),
-    allowedOrigins: async ({ url }) => (await siteOf(url))?.allowedOrigins ?? [],
+    allowedOrigins: async ({ url }) => originsFor(url),
     static: { 'widget.js': { file: 'widget.js', contentType: 'text/javascript; charset=utf-8' } },
     routes: [
       {
@@ -160,9 +194,13 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
             const site = await siteOf(url)
             if (!site) return new Response('Not Found', { status: 404 })
             const d = await deps()
+            const pass = await passFor(d, site, url)
+            if (pass instanceof Response) return new Response('This chat needs a valid pass from your eigenEnterprise instance.', { status: 403, headers: { 'content-type': 'text/plain; charset=utf-8' } })
             const rules = await d.store.rules()
             const nonce = randomBytes(18).toString('base64')
-            const html = renderChatPage({ site: await lookOf(d, site), locale: visitorLocale(url.searchParams.get('lang')), retentionMonths: rules.retentionMonths, nonce })
+            // Parents whose postMessage is believed: the website's origins, or the verified pass's.
+            const parents = pass ? pass.origins : site.allowedOrigins
+            const html = renderChatPage({ site: await lookOf(d, site), parents, locale: visitorLocale(url.searchParams.get('lang')), retentionMonths: rules.retentionMonths, nonce })
             return new Response(html, {
               headers: {
                 'content-type': 'text/html; charset=utf-8',
@@ -181,7 +219,10 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
           GET: async ({ url }) => {
             const found = await siteOf(url)
             if (!found) return fail(404, 'No such site.')
-            const s = (await lookOf(await deps(), found)).style
+            const d = await deps()
+            const pass = await passFor(d, found, url)
+            if (pass instanceof Response) return pass
+            const s = (await lookOf(d, found)).style
             return json(200, { position: s.position, launcherIcon: s.launcherIcon, accentColor: s.accentColor, radius: s.radius, botName: s.botName })
           },
         },
@@ -196,14 +237,15 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
             const body = await readBody(event.request, sessionBody)
             if (body instanceof Response) return body
             const d = await deps()
+            const pass = await passFor(d, site, event.url)
+            if (pass instanceof Response) return pass
             if (event.visitor.visitorToken && (await refused(d, event.visitor.visitorToken))) return fail(403, REFUSED)
             const token = event.visitor.visitorToken ?? d.newVisitorToken()
             const c = await d.store.openConversationOf(site.id, visitorSessionOf(token))
             const headers = { [VISITOR_HEADER]: token }
             if (!c) {
-              // No chat yet: the tier shown is what the identity verifies to now; it is fixed on the first message.
-              const { tier } = await tierFor(d, site, body.identity)
-              return json(200, { visitorToken: token, conversation: null, canTalkToPerson: reachesPerson(tier), messages: [] }, headers)
+              // No chat yet: the tier shown is the pass's now; it is fixed on the first message.
+              return json(200, { visitorToken: token, conversation: null, canTalkToPerson: reachesPerson(tierFor(pass)), messages: [] }, headers)
             }
             const messages = await d.store.messages(c.id)
             const names = await namesOf(d, messages, c)
@@ -219,14 +261,17 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
           POST: async (event) => {
             const call = await visitorCall(event)
             if (call instanceof Response) return call
-            const { d, site, token } = call
+            const { d, site, token, pass } = call
             const body = await readBody(event.request, messageBody)
             if (body instanceof Response) return body
+            if (!pass && body.person) return fail(400, 'person: a website chat is anonymous; only an eigenEnterprise instance sends the person.')
             const at = d.now()
             const session = visitorSessionOf(token)
             let c = await d.store.openConversationOf(site.id, session)
             if (!c) {
-              const { tier, identity } = await tierFor(d, site, body.identity)
+              const tier = tierFor(pass)
+              // The person as the instance states it (unsigned); the pass proves only the company.
+              const identity = pass ? { name: body.person?.name ?? null, email: body.person?.email ?? null } : null
               const language = body.language && LANG.test(body.language) ? body.language : null
               c = await d.store.addConversation({
                 siteId: site.id,
@@ -234,6 +279,10 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
                 tier,
                 identity,
                 email: identity?.email ?? null,
+                company: pass?.company ?? null,
+                companyName: pass?.companyName ?? null,
+                plan: pass?.plan ?? null,
+                box: pass?.box ?? null,
                 state: 'open',
                 holderId: null,
                 area: null,

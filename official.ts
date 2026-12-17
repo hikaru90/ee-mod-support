@@ -1,7 +1,7 @@
 // Support as an official module (plan/phase-support.md): built by the core's scripts/module-build into
 // modules-dist/support/<version>/ and loaded by the core's module host. Its tables are its own
-// (migrations/, schema mod_support, reached through ctx.data.db()); site secrets are sealed by the
-// host (secretsOf(ctx)). It imports only the SDK. Its pages /m/support and /m/support/settings are
+// (migrations/, schema mod_support, reached through ctx.data.db()); an instances site's passes are
+// checked with Cloud's public keys (public/pass.ts). It imports only the SDK. Its pages /m/support and /m/support/settings are
 // routes/, clients of its tools. The visitor side is public/ (endpoints + chat page) and client/widget.js.
 // The answering pipeline (pipeline/) runs per visitor message (the visitor endpoint calls
 // pipeline/index.ts) and its tick (re-runs, pickup pushes, retention, knowledge refresh) runs from start().

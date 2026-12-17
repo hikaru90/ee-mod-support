@@ -17,10 +17,9 @@ import {
 } from '../../../../page-server'
 
 /**
- * /m/support/settings: duty, rules, websites (origins, secret, look) and knowledge sources. Every button
- * is a support.* tool run as the signed-in member; the tools decide who may (admins for most).
- * A site secret comes back from create / rotate / reveal only in this page's action result, never in
- * the load, so it is shown once to the person who asked.
+ * /m/support/settings: duty, rules, sites (a website's origins, an instances site's pass issuer, the
+ * look) and knowledge sources. Every button is a support.* tool run as the signed-in member; the tools
+ * decide who may (admins for most). No site has a secret.
  */
 
 /** A picker's choices for an admin; a failure (Calendar or Email off, a refusal) is shown at the picker, never hidden. */
@@ -107,33 +106,23 @@ export const actions = {
     const out = await act('rules', 'Saving the rules', 'support.rules_set', input, ctx)
     return out.ok ? { action: 'rules' as const, ok: true as const } : out.failure
   },
-  /** support.site_create: the secret comes back once, to this page only. */
+  /** support.site_create: a website (name, origins) or the instances channel (name, pass issuer). */
   siteCreate: async ({ locals, request }) => {
     const { ctx } = await member(locals)
     const form = await request.formData()
-    const out = await act<{ site: SiteView; secret: string | null }>('siteCreate', 'Adding the website', 'support.site_create', { name: field(form, 'name'), allowedOrigins: lines(form, 'origins') }, ctx)
-    return out.ok ? { action: 'siteCreate' as const, ok: true as const, siteId: out.value.site.id, secret: out.value.secret } : out.failure
+    const kind = field(form, 'kind')
+    const input = kind === 'instances' ? { name: field(form, 'name'), kind, passIssuer: field(form, 'passIssuer') } : { name: field(form, 'name'), kind, allowedOrigins: lines(form, 'origins') }
+    const out = await act<{ site: SiteView }>('siteCreate', 'Adding the site', 'support.site_create', input, ctx)
+    return out.ok ? { action: 'siteCreate' as const, ok: true as const, siteId: out.value.site.id } : out.failure
   },
-  /** support.site_update: name and origins. */
+  /** support.site_update: the name, and a website's origins or an instances site's pass issuer. */
   siteUpdate: async ({ locals, request }) => {
     const { ctx } = await member(locals)
     const form = await request.formData()
-    const out = await act('siteUpdate', 'Saving the website', 'support.site_update', { siteId: field(form, 'siteId'), name: field(form, 'name'), allowedOrigins: lines(form, 'origins') }, ctx)
+    const siteId = field(form, 'siteId')
+    const input = form.has('passIssuer') ? { siteId, name: field(form, 'name'), passIssuer: field(form, 'passIssuer') } : { siteId, name: field(form, 'name'), allowedOrigins: lines(form, 'origins') }
+    const out = await act('siteUpdate', 'Saving the site', 'support.site_update', input, ctx)
     return out.ok ? { action: 'siteUpdate' as const, ok: true as const } : out.failure
-  },
-  /** support.site_secret_reveal: shown in the action result only. */
-  reveal: async ({ locals, request }) => {
-    const { ctx } = await member(locals)
-    const siteId = field(await request.formData(), 'siteId')
-    const out = await act<{ secret: string }>('reveal', 'Revealing the secret', 'support.site_secret_reveal', { siteId }, ctx)
-    return out.ok ? { action: 'reveal' as const, ok: true as const, siteId, secret: out.value.secret } : out.failure
-  },
-  /** support.site_secret_rotate: the new secret, shown once. */
-  rotate: async ({ locals, request }) => {
-    const { ctx } = await member(locals)
-    const siteId = field(await request.formData(), 'siteId')
-    const out = await act<{ secret: string }>('rotate', 'Making a new secret', 'support.site_secret_rotate', { siteId }, ctx)
-    return out.ok ? { action: 'rotate' as const, ok: true as const, siteId, secret: out.value.secret } : out.failure
   },
   /** support.style_set: the whole form; an empty colour is the brand's. */
   style: async ({ locals, request }) => {

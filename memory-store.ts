@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { assertOverride, assertSlot } from './duty'
 import {
+  assertSiteShape,
   DEFAULT_KNOWLEDGE,
   DEFAULT_RULES,
   FORMER_MEMBER,
@@ -37,7 +38,8 @@ export class InMemorySupportStore implements SupportStore {
           (!f.states?.length || f.states.includes(c.state)) &&
           (!f.tiers?.length || f.tiers.includes(c.tier)) &&
           (!f.areas?.length || (c.area !== null && f.areas.includes(c.area))) &&
-          (!f.moods?.length || (c.mood !== null && f.moods.includes(c.mood))),
+          (!f.moods?.length || (c.mood !== null && f.moods.includes(c.mood))) &&
+          (!f.siteIds?.length || f.siteIds.includes(c.siteId)),
       )
       .sort((a, b) => b.lastMessageAt.getTime() - a.lastMessageAt.getTime() || a.id.localeCompare(b.id))
       .slice(0, f.limit)
@@ -188,23 +190,17 @@ export class InMemorySupportStore implements SupportStore {
   }
 
   async addSite(s: Site): Promise<Site> {
+    assertSiteShape(s)
     if (this.#sites.has(s.id)) throw new Error(`Support site ${s.id} already exists`)
     this.#sites.set(s.id, structuredClone(s))
     return structuredClone(s)
   }
 
-  async updateSite(id: string, patch: Partial<Pick<Site, 'name' | 'allowedOrigins' | 'style'>>): Promise<Site> {
+  async updateSite(id: string, patch: Partial<Pick<Site, 'name' | 'allowedOrigins' | 'passIssuer' | 'style'>>): Promise<Site> {
     const s = this.#sites.get(id)
     if (!s) throw new Error(`No support site ${id}`)
     const next = { ...s, ...structuredClone(patch) }
-    this.#sites.set(id, next)
-    return structuredClone(next)
-  }
-
-  async setSiteSecret(id: string, sealed: string, at: Date): Promise<Site> {
-    const s = this.#sites.get(id)
-    if (!s) throw new Error(`No support site ${id}`)
-    const next = { ...s, secretSealed: sealed, secretRotatedAt: at }
+    assertSiteShape(next)
     this.#sites.set(id, next)
     return structuredClone(next)
   }

@@ -8,7 +8,7 @@
   import type { actions, load } from './+page.server'
 
   /**
-   * The Support desk: the chats (filter by state, who, mood), the picked chat with take over / reply /
+   * The Support desk: the chats (filter by channel, state, who, mood; a customer chat names its company and plan), the picked chat with take over / reply /
    * hand back / close, and the knowledge gaps to answer into the desk answers. Every button is a support.* tool.
    */
   let { data, form }: PageProps<typeof load, typeof actions> = $props()
@@ -22,6 +22,8 @@
     closed: () => m.support_state_closed(),
   } as const
   const TIER = { visitor: () => m.support_tier_visitor(), user: () => m.support_tier_user(), pro: () => m.support_tier_pro() } as const
+  const PLAN = { pro: () => m.support_plan_pro(), free: () => m.support_plan_free() } as const
+  const CHANNEL = $derived(Object.fromEntries(data.channels.map((ch) => [ch.id, () => ch.name])))
   const MOOD = { calm: () => m.support_mood_calm(), unsure: () => m.support_mood_unsure(), annoyed: () => m.support_mood_annoyed(), angry: () => m.support_mood_angry() } as const
   const ATTEMPTED = {
     takeOver: () => m.support_attempted_take_over(),
@@ -40,7 +42,7 @@
   /** The desk's URL with one filter changed (or the picked chat). */
   function href(change: Record<string, string | null>): string {
     const q = new URLSearchParams()
-    const next = { state: data.filter.state, tier: data.filter.tier, mood: data.filter.mood, c: opened?.conversation.id ?? null, ...change }
+    const next = { site: data.filter.site, state: data.filter.state, tier: data.filter.tier, mood: data.filter.mood, c: opened?.conversation.id ?? null, ...change }
     for (const [k, v] of Object.entries(next)) if (v) q.set(k, v)
     const s = q.toString()
     return `${resolve('/m/support')}${s ? `?${s}` : ''}`
@@ -53,7 +55,7 @@
 
 <svelte:head><title>{docTitle(m.support_title())}</title></svelte:head>
 
-{#snippet filterRow(label: string, name: 'state' | 'tier' | 'mood', current: string | null, options: Record<string, () => string>)}
+{#snippet filterRow(label: string, name: 'site' | 'state' | 'tier' | 'mood', current: string | null, options: Record<string, () => string>)}
   <div class="flex flex-wrap items-center gap-1.5 text-xs" role="group" aria-label={label}>
     <span class="mr-1 text-muted-foreground">{label}</span>
     <a href={href({ [name]: null, c: null })} class="rounded-full border px-2.5 py-1 {current === null ? 'border-foreground' : 'border-border text-muted-foreground'}">{m.support_all()}</a>
@@ -78,6 +80,7 @@
   {/if}
 
   <div class="mt-6 space-y-2">
+    {#if data.channels.length > 1}{@render filterRow(m.support_filter_channel(), 'site', data.filter.site, CHANNEL)}{/if}
     {@render filterRow(m.support_filter_state(), 'state', data.filter.state, STATE)}
     {@render filterRow(m.support_filter_tier(), 'tier', data.filter.tier, TIER)}
     {@render filterRow(m.support_filter_mood(), 'mood', data.filter.mood, MOOD)}
@@ -95,6 +98,7 @@
             <span class="mt-1 flex flex-wrap gap-1.5 text-xs text-muted-foreground">
               <StatusPill label={STATE[c.state]()} on={c.state === 'waiting'} />
               <span>{TIER[c.tier]()}</span>
+              {#if c.companyName}<span data-testid="support-company">· {c.companyName}{c.plan ? ` (${PLAN[c.plan]()})` : ''}</span>{/if}
               {#if c.mood}<span>· {MOOD[c.mood]()}</span>{/if}
               {#if c.area}<span>· {c.area}</span>{/if}
               {#if c.holderId}<span>· {m.support_held_by({ name: data.listed.people[c.holderId] ?? c.holderId })}</span>{/if}
@@ -106,9 +110,9 @@
           {#if !data.hasSite}
             <p>{m.support_no_site()}</p>
             <Button href={resolve('/m/support/settings')} size="sm" variant="outline" data-testid="support-add-site">{m.support_no_site_action()}</Button>
-          {:else if data.filter.state || data.filter.tier || data.filter.mood}
+          {:else if data.filter.site || data.filter.state || data.filter.tier || data.filter.mood}
             <p>{m.support_no_conversations_filtered()}</p>
-            <a href={href({ state: null, tier: null, mood: null, c: null })} class="underline underline-offset-2" data-testid="support-clear-filters">{m.support_clear_filters()}</a>
+            <a href={href({ site: null, state: null, tier: null, mood: null, c: null })} class="underline underline-offset-2" data-testid="support-clear-filters">{m.support_clear_filters()}</a>
           {:else}
             <p>{m.support_no_conversations()}</p>
           {/if}
@@ -125,6 +129,7 @@
           <div class="space-y-0.5">
             <h2 class="text-base font-medium">{who(c)}</h2>
             <p class="text-xs text-muted-foreground">{TIER[c.tier]()} · {STATE[c.state]()}{c.area ? ` · ${c.area}` : ''}{c.mood ? ` · ${MOOD[c.mood]()}` : ''}</p>
+            {#if c.companyName}<p class="text-xs text-muted-foreground" data-testid="support-company-detail">{m.support_company({ company: c.companyName, plan: c.plan ? PLAN[c.plan]() : '' })}</p>{/if}
             {#if c.identity?.name}<p class="text-xs text-muted-foreground">{m.support_identity({ name: c.identity.name })}</p>{/if}
             {#if c.email}<p class="text-xs text-muted-foreground">{m.support_visitor_email({ email: c.email })}</p>{/if}
             {#if c.consentAt}<p class="text-xs text-muted-foreground">{m.support_visitor_consent({ when: when(c.consentAt) })}</p>{/if}

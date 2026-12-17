@@ -12,11 +12,18 @@ const later = (ms: number) => new Date(AT.getTime() + ms)
 export const site = (id: string, name = id): Site => ({
   id,
   name,
+  kind: 'website',
   allowedOrigins: ['https://k.de'],
+  passIssuer: null,
   style: DEFAULT_STYLE,
-  secretSealed: `sealed-${id}`,
-  secretRotatedAt: AT,
   createdAt: AT,
+})
+
+export const instancesSite = (id: string, name = id): Site => ({
+  ...site(id, name),
+  kind: 'instances',
+  allowedOrigins: [],
+  passIssuer: 'https://cloud.example.com',
 })
 
 export const conversation = (siteId: string, over: Partial<Omit<Conversation, 'id'>> = {}): Omit<Conversation, 'id'> => ({
@@ -25,6 +32,10 @@ export const conversation = (siteId: string, over: Partial<Omit<Conversation, 'i
   tier: 'visitor',
   identity: null,
   email: null,
+  company: null,
+  companyName: null,
+  plan: null,
+  box: null,
   state: 'open',
   holderId: null,
   area: null,
@@ -41,7 +52,7 @@ export const conversation = (siteId: string, over: Partial<Omit<Conversation, 'i
 
 export function describeSupportStore(name: string, fresh: () => Promise<SupportStore>): void {
   describe(`SupportStore contract: ${name}`, () => {
-    it('sites: add, read, list by name, refuse a taken id, update, rotate the sealed secret', async () => {
+    it('sites: add, read, list by name, refuse a taken id, update', async () => {
       const s = await fresh()
       await s.addSite(site('s-b', 'Shop'))
       const a = await s.addSite(site('s-a', 'Docs'))
@@ -50,16 +61,24 @@ export function describeSupportStore(name: string, fresh: () => Promise<SupportS
       await expect(s.addSite(site('s-a'))).rejects.toThrow(/already exists/)
       const style = { ...DEFAULT_STYLE, position: 'bottom-left' as const, suggestedQuestions: ['Prices?'] }
       expect(await s.updateSite('s-a', { allowedOrigins: ['https://a.de', 'https://www.a.de'], style })).toMatchObject({ name: 'Docs', allowedOrigins: ['https://a.de', 'https://www.a.de'], style })
-      expect(await s.setSiteSecret('s-a', 'sealed-2', later(1000))).toMatchObject({ secretSealed: 'sealed-2', secretRotatedAt: later(1000) })
       await expect(s.updateSite('nope', { name: 'x' })).rejects.toThrow(/No support site/)
-      await expect(s.setSiteSecret('nope', 'x', AT)).rejects.toThrow(/No support site/)
       expect(await s.site('nope')).toBeNull()
+    })
+
+    it('sites: an instances site keeps its pass issuer and no origins; a kind\'s fields are enforced', async () => {
+      const s = await fresh()
+      expect(await s.addSite(instancesSite('s-i', 'Customers'))).toEqual(instancesSite('s-i', 'Customers'))
+      expect(await s.updateSite('s-i', { passIssuer: 'https://cloud2.example.com' })).toMatchObject({ kind: 'instances', passIssuer: 'https://cloud2.example.com', allowedOrigins: [] })
+      await expect(s.updateSite('s-i', { passIssuer: null })).rejects.toThrow(/needs a pass issuer/)
+      await expect(s.updateSite('s-i', { allowedOrigins: ['https://k.de'] })).rejects.toThrow(/the pass carries the origins/)
+      await expect(s.addSite({ ...site('s-w'), passIssuer: 'https://cloud.example.com' })).rejects.toThrow(/has no pass issuer/)
+      expect(await s.site('s-w')).toBeNull()
     })
 
     it('conversations: filtered by state, tier, area and mood, newest message first, limited', async () => {
       const s = await fresh()
       await s.addSite(site('s'))
-      const c1 = await s.addConversation(conversation('s', { tier: 'pro', identity: { userId: 'u1', email: 'a@k.de', name: 'A' }, area: 'billing', mood: 'angry', lastMessageAt: later(1) }))
+      const c1 = await s.addConversation(conversation('s', { tier: 'pro', identity: { email: 'a@k.de', name: 'A' }, company: 'co_1', companyName: 'Acme', plan: 'pro', box: 'box_1', area: 'billing', mood: 'angry', lastMessageAt: later(1) }))
       const c2 = await s.addConversation(conversation('s', { state: 'waiting', lastMessageAt: later(3) }))
       const c3 = await s.addConversation(conversation('s', { area: 'setup', mood: 'calm', lastMessageAt: later(2) }))
       expect((await s.conversations({ limit: 10 })).map((c) => c.id)).toEqual([c2.id, c3.id, c1.id])
@@ -69,8 +88,20 @@ export function describeSupportStore(name: string, fresh: () => Promise<SupportS
       expect((await s.conversations({ areas: ['setup', 'billing'], limit: 10 })).map((c) => c.id)).toEqual([c3.id, c1.id])
       expect((await s.conversations({ moods: ['angry'], limit: 10 })).map((c) => c.id)).toEqual([c1.id])
       expect(await s.conversation(c1.id)).toEqual(c1)
-      expect(c1.identity).toEqual({ userId: 'u1', email: 'a@k.de', name: 'A' })
+      expect(c1.identity).toEqual({ email: 'a@k.de', name: 'A' })
+      expect(c1).toMatchObject({ company: 'co_1', companyName: 'Acme', plan: 'pro', box: 'box_1' })
       await expect(s.addConversation(conversation('nope'))).rejects.toThrow()
+    })
+
+    it('conversations: filtered by site (the desk\'s channel filter)', async () => {
+      const s = await fresh()
+      await s.addSite(site('s'))
+      await s.addSite(instancesSite('i'))
+      const onSite = await s.addConversation(conversation('s'))
+      const onInstances = await s.addConversation(conversation('i', { tier: 'user', identity: { email: null, name: null }, plan: 'free', lastMessageAt: later(1) }))
+      expect((await s.conversations({ siteIds: ['i'], limit: 10 })).map((c) => c.id)).toEqual([onInstances.id])
+      expect((await s.conversations({ siteIds: ['s'], limit: 10 })).map((c) => c.id)).toEqual([onSite.id])
+      expect((await s.conversations({ siteIds: ['s', 'i'], limit: 10 })).map((c) => c.id)).toEqual([onInstances.id, onSite.id])
     })
 
     it('openConversationOf: the newest not-closed conversation of that session on that site', async () => {

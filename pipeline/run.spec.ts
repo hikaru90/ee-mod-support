@@ -252,7 +252,7 @@ describe('escalation (pro only)', () => {
   beforeEach(async () => {
     await store.setDuty('ada', [{ personId: 'anna', weekday: 1, start: '09:00', end: '13:00', timeZone: 'Europe/Berlin' }])
   })
-  const pro = { tier: 'pro' as const, identity: { userId: 'u1', email: 'kim@example.org', name: 'Kim' }, email: 'kim@example.org' }
+  const pro = { tier: 'pro' as const, identity: { email: 'kim@example.org', name: 'Kim' }, email: 'kim@example.org' }
 
   it('free tiers never: "Talk to a person" from a visitor changes nothing', async () => {
     const { c, m } = await chat()

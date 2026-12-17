@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_STYLE } from '../types'
-import { site } from '../store-contract'
+import { instancesSite, site } from '../store-contract'
 import { renderChatPage, scriptJson } from './chat-page'
 
 const NONCE = 'bm9uY2Vub25jZW5vbmNlMTI='
@@ -8,7 +8,7 @@ const NONCE = 'bm9uY2Vub25jZW5vbmNlMTI='
 describe('chat page', () => {
   it('site text can’t break out of the config script or the title', () => {
     const evil = '</script><script>alert(1)</script><!--'
-    const html = renderChatPage({ site: { ...site('s'), style: { ...DEFAULT_STYLE, botName: evil, greeting: evil, suggestedQuestions: [evil] } }, locale: 'en', retentionMonths: 12, nonce: NONCE })
+    const html = renderChatPage({ site: { ...site('s'), style: { ...DEFAULT_STYLE, botName: evil, greeting: evil, suggestedQuestions: [evil] } }, parents: ['https://k.de'], locale: 'en', retentionMonths: 12, nonce: NONCE })
     expect(html).not.toContain('<script>alert(1)')
     expect(html.match(/<\/script>/g)).toHaveLength(2)
     expect(html).toContain('<title>&lt;/script&gt;')
@@ -16,10 +16,20 @@ describe('chat page', () => {
   })
 
   it('a style colour that is not #hex fails loud; German strings for de', () => {
-    expect(() => renderChatPage({ site: { ...site('s'), style: { ...DEFAULT_STYLE, accentColor: 'red;}body{' } }, locale: 'en', retentionMonths: 12, nonce: NONCE })).toThrow(/#hex/)
-    const html = renderChatPage({ site: site('s'), locale: 'de', retentionMonths: 6, nonce: NONCE })
+    expect(() => renderChatPage({ site: { ...site('s'), style: { ...DEFAULT_STYLE, accentColor: 'red;}body{' } }, parents: ['https://k.de'], locale: 'en', retentionMonths: 12, nonce: NONCE })).toThrow(/#hex/)
+    const html = renderChatPage({ site: site('s'), parents: ['https://k.de'], locale: 'de', retentionMonths: 6, nonce: NONCE })
     expect(html).toContain('<html lang="de">')
     expect(html).toContain('6 Monate')
     expect(html).toContain('prefers-color-scheme:dark')
+  })
+
+  it('names the parents it believes and whether the chat needs a pass (instances)', () => {
+    const cfg = (html: string) => JSON.parse(html.match(/<script type="application\/json" id="cfg">(.*?)<\/script>/)![1])
+    expect(cfg(renderChatPage({ site: site('s'), parents: ['https://k.de'], locale: 'en', retentionMonths: 12, nonce: NONCE }))).toMatchObject({ instances: false, parents: ['https://k.de'] })
+    const html = renderChatPage({ site: instancesSite('i'), parents: ['https://acme.eigenenterprise.app'], locale: 'en', retentionMonths: 12, nonce: NONCE })
+    expect(cfg(html)).toMatchObject({ instances: true, parents: ['https://acme.eigenenterprise.app'] })
+    // The pass comes by postMessage only: the page never reads it from its own URL.
+    expect(html).not.toMatch(/location\.search|searchParams/)
+    expect(html).toContain("d.type !== 'ee-support:visitor'")
   })
 })

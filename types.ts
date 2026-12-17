@@ -29,8 +29,6 @@ export const SUPPORT_TOOL_NAMES = [
   'support.sites_list',
   'support.site_create',
   'support.site_update',
-  'support.site_secret_rotate',
-  'support.site_secret_reveal',
   'support.style_get',
   'support.style_set',
   'support.knowledge_sources_get',
@@ -56,9 +54,6 @@ export type SupportEvent = (typeof SUPPORT_EVENTS)[number]
 export const SUPPORT_PAGE = '/m/support'
 export const SUPPORT_SETTINGS_PAGE = '/m/support/settings'
 
-/** The name of a site's identity-signing secret in the module's sealed secrets (ctx.secrets). */
-export const SITE_SECRET_NAME = (siteId: string) => `site-secret:${siteId}`
-
 // ── Tiers (plan §1): from who the visitor is, never from what they type ────────────────────────
 
 export const TIERS = ['visitor', 'user', 'pro'] as const
@@ -76,8 +71,15 @@ export type Mood = (typeof MOODS)[number]
 export const AUTHORS = ['visitor', 'bot', 'person'] as const
 export type Author = (typeof AUTHORS)[number]
 
-/** A signed identity claim's content (plan §3.1), kept on the conversation for `user`/`pro`. */
-export type VisitorIdentity = { userId: string; email: string | null; name: string | null }
+/**
+ * Who a `user`/`pro` visitor says they are: the name and email the company's instance sent with the
+ * pass (plan/phase-support-channels.md §2). Unsigned: the pass proves the company, not the person.
+ */
+export type VisitorIdentity = { email: string | null; name: string | null }
+
+/** The Cloud plan a pass names: pro = any paid plan, free = Free. */
+export const PASS_PLANS = ['pro', 'free'] as const
+export type PassPlan = (typeof PASS_PLANS)[number]
 
 export type Conversation = {
   id: string
@@ -88,6 +90,11 @@ export type Conversation = {
   identity: VisitorIdentity | null
   /** An email the visitor left (support.ask_email) or their identity's. */
   email: string | null
+  /** From the verified pass on an `instances` site (Cloud's company id, its name, plan, fleet box); null on a website. */
+  company: string | null
+  companyName: string | null
+  plan: PassPlan | null
+  box: string | null
   state: ConversationState
   /** The person holding it (state with_person), else null. */
   holderId: string | null
@@ -203,20 +210,32 @@ export type Style = {
   suggestedQuestions: string[]
 }
 
+/**
+ * A site's kind (plan/phase-support-channels.md §4): `website` = a company's own website (allowed
+ * origins, anonymous visitors, always tier `visitor`); `instances` = every hosted eigenEnterprise
+ * instance as one channel: a chat needs a pass signed by the trusted Cloud (`passIssuer`), no origin list.
+ */
+export const SITE_KINDS = ['website', 'instances'] as const
+export type SiteKind = (typeof SITE_KINDS)[number]
+
 export type Site = {
   id: string
   name: string
-  /** Origins the widget may be embedded on (`https://example.com`); the iframe refuses any other parent. */
+  kind: SiteKind
+  /** website: origins the widget may be embedded on (`https://example.com`); the iframe refuses any other parent. instances: always empty. */
   allowedOrigins: string[]
+  /** instances: the https origin of the Cloud whose passes are trusted (`https://cloud.eigenenterprise.app`); website: null. */
+  passIssuer: string | null
   style: Style
-  /** The identity-signing secret, sealed by the host (ctx.secrets). Never leaves the store except to reveal. */
-  secretSealed: string
-  secretRotatedAt: Date
   createdAt: Date
 }
 
-/** What a site is to the outside: everything but the sealed secret. */
-export type SiteView = Omit<Site, 'secretSealed'>
+/** A site's kind decides its fields (both stores check it on every write; the table has the same CHECK). */
+export function assertSiteShape(s: Pick<Site, 'id' | 'kind' | 'allowedOrigins' | 'passIssuer'>): void {
+  if (s.kind === 'website' && s.passIssuer !== null) throw new Error(`Support site ${s.id} is a website: it has no pass issuer`)
+  if (s.kind === 'instances' && s.passIssuer === null) throw new Error(`Support site ${s.id} is for instances: it needs a pass issuer`)
+  if (s.kind === 'instances' && s.allowedOrigins.length > 0) throw new Error(`Support site ${s.id} is for instances: the pass carries the origins, the site has none`)
+}
 
 /** The knowledge allowlist (plan §4.1): never the whole brain. */
 export type KnowledgeSources = {
@@ -230,7 +249,7 @@ export type KnowledgeSources = {
 
 // ── The store ──────────────────────────────────────────────────────────────────────────────────
 
-export type ConversationFilter = { states?: ConversationState[]; tiers?: Tier[]; areas?: string[]; moods?: Mood[]; limit: number }
+export type ConversationFilter = { states?: ConversationState[]; tiers?: Tier[]; areas?: string[]; moods?: Mood[]; siteIds?: string[]; limit: number }
 
 /**
  * The module's storage. Postgres (db-store.ts, schema mod_support, migrations/) and in-memory
@@ -277,8 +296,7 @@ export type SupportStore = {
   sites(): Promise<Site[]>
   site(id: string): Promise<Site | null>
   addSite(s: Omit<Site, 'id'> & { id: string }): Promise<Site>
-  updateSite(id: string, patch: Partial<Pick<Site, 'name' | 'allowedOrigins' | 'style'>>): Promise<Site>
-  setSiteSecret(id: string, sealed: string, at: Date): Promise<Site>
+  updateSite(id: string, patch: Partial<Pick<Site, 'name' | 'allowedOrigins' | 'passIssuer' | 'style'>>): Promise<Site>
   // members (lifecycle.memberRemoved)
   /**
    * A member left: their duty slots and overrides go, they stop being the default person, chats they

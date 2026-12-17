@@ -1,9 +1,14 @@
 /*!
- * eigenEnterprise Support widget loader (plan/phase-support.md §3.1). One line on any site:
- *   <script src="https://<instance>/pub/support/static/widget.js" data-site="site_…" data-identity="<signed token, optional>" async></script>
+ * eigenEnterprise Support widget loader (plan/phase-support.md §3.1). One line on any website:
+ *   <script src="https://<instance>/pub/support/static/widget.js" data-site="site_…" async></script>
+ * An eigenEnterprise instance adds the pass Cloud signed for it and the signed-in person
+ * (plan/phase-support-channels.md §3):
+ *   … data-site="site_…" data-pass="<pass>" data-name="<name>" data-email="<email>" …
  * Draws a launcher in a shadow root (the page's CSS can't reach it) and opens the chat in an iframe
- * served by the instance (the page's JS can't read it). The signed identity goes to the iframe by
- * postMessage, only to the instance's origin, never in a URL. No framework, no dependencies.
+ * served by the instance (the page's JS can't read it). The pass rides in the frame's and the look's
+ * URL (the server checks it to know who may frame the chat; it is a signed statement, not a secret);
+ * the chat itself takes the pass, name and email only by postMessage, only to the instance's origin.
+ * No framework, no dependencies.
  */
 ;(function () {
   'use strict'
@@ -11,10 +16,12 @@
   if (!script) throw new Error('support widget: load it with a plain <script src> tag (document.currentScript is missing)')
   var site = script.getAttribute('data-site')
   if (!site) throw new Error('support widget: the script tag needs data-site="site_…"')
-  var identity = script.getAttribute('data-identity') || null
+  var pass = script.getAttribute('data-pass') || null
+  var name = script.getAttribute('data-name') || null
+  var email = script.getAttribute('data-email') || null
   var instance = new URL(script.src).origin
   var base = instance + '/pub/support'
-  var qs = '?site=' + encodeURIComponent(site)
+  var qs = '?site=' + encodeURIComponent(site) + (pass ? '&pass=' + encodeURIComponent(pass) : '')
   if (window.__eeSupportWidget) return
   window.__eeSupportWidget = true
 
@@ -87,18 +94,18 @@
     else close()
   })
 
-  // Only the chat frame, on the instance's origin, is answered; the identity goes only there.
+  // Only the chat frame, on the instance's origin, is answered; the pass and the person go only there.
   window.addEventListener('message', function (ev) {
     if (!frame || ev.source !== frame.contentWindow || ev.origin !== instance) return
     var d = ev.data
     if (!d || typeof d.type !== 'string') return
-    if (d.type === 'ee-support:ready') frame.contentWindow.postMessage({ type: 'ee-support:identity', identity: identity }, instance)
+    if (d.type === 'ee-support:ready') frame.contentWindow.postMessage({ type: 'ee-support:visitor', pass: pass, name: name, email: email }, instance)
     else if (d.type === 'ee-support:close') close()
   })
 
   fetch(base + '/api/look' + qs, { credentials: 'omit' })
     .then(function (res) {
-      if (!res.ok) throw new Error('support widget: site ' + site + ' answered ' + res.status + ' (is this page’s origin in the site’s allowed origins?)')
+      if (!res.ok) throw new Error('support widget: site ' + site + ' answered ' + res.status + ' (is this page’s origin in the site’s allowed origins, or is the pass missing or expired?)')
       return res.json()
     })
     .then(function (look) {

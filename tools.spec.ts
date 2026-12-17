@@ -3,7 +3,7 @@ import { toolErrorCode, type ToolContext, type ToolDescriptor } from 'eigen-sdk/
 import { bindTestHost } from 'eigen-sdk/official/test-kernel'
 import { supportManifest } from './manifest'
 import { InMemorySupportStore } from './memory-store'
-import { conversation, site } from './store-contract'
+import { conversation, instancesSite, site } from './store-contract'
 import { createMemoryFeed, type VisitorEvent } from './feed'
 import { createSupportTools, originOf, type SupportDeps } from './tools'
 import { SUPPORT_TOOL_NAMES, type SupportEvent } from './types'
@@ -13,8 +13,6 @@ const ANNA: ToolContext = { principal: { id: 'anna', kind: 'human', roles: ['mem
 const BEN: ToolContext = { principal: { id: 'ben', kind: 'human', roles: ['member'] }, requestId: 'r' }
 const ADA: ToolContext = { principal: { id: 'ada', kind: 'human', roles: ['admin'] }, requestId: 'r' }
 const AGENT: ToolContext = { principal: { id: 'agent-1', kind: 'agent', roles: ['admin'] }, requestId: 'r' }
-/** Ada, through her assistant conversation: a person, but not at the keyboard. */
-const ADA_VIA_ASSISTANT: ToolContext = { ...ADA, conversation: { agentId: 'assistant', sessionId: 's1' } }
 
 let store: InMemorySupportStore
 let emitted: Array<{ type: SupportEvent; payload: Record<string, unknown> }>
@@ -39,13 +37,6 @@ beforeEach(() => {
     now: () => NOW,
     store,
     emit: async (type, payload) => void emitted.push({ type, payload }),
-    sealSecret: async (siteId, secret) => `sealed(${siteId}:${secret})`,
-    openSecret: async (siteId, sealed) => {
-      const m = /^sealed\((.+):(.+)\)$/.exec(sealed)
-      if (!m || m[1] !== siteId) throw new Error('wrong seal')
-      return m[2]
-    },
-    newSecret: () => `secret-${++n}`,
     newSiteId: () => `site-${++n}`,
     members: async () => [
       { id: 'anna', name: 'Anna', roles: ['member'] },
@@ -99,13 +90,25 @@ describe('the tool list', () => {
 
 describe('the desk', () => {
   it('lists all but closed by default, filters, and names holders', async () => {
-    const c = await seeded({ state: 'with_person', holderId: 'anna', tier: 'pro', identity: { userId: 'u', email: null, name: null } })
+    const c = await seeded({ state: 'with_person', holderId: 'anna', tier: 'pro', identity: { email: null, name: null } })
     await store.addConversation(conversation('s', { state: 'closed', closedAt: NOW }))
     const out = await run('support.conversations_list', ANNA, {})
     expect(out.conversations.map((x: { id: string }) => x.id)).toEqual([c.id])
     expect(out.people).toEqual({ anna: 'Anna' })
     expect((await run('support.conversations_list', ANNA, { states: ['closed'] })).conversations).toHaveLength(1)
     expect((await run('support.conversations_list', ANNA, { tiers: ['visitor'] })).conversations).toHaveLength(0)
+  })
+
+  it('filters by site (channel) and shows the company and plan of a customer chat', async () => {
+    const web = await seeded()
+    await store.addSite(instancesSite('i'))
+    const customer = await store.addConversation(
+      conversation('i', { tier: 'pro', identity: { email: 'p@acme.de', name: 'Pia' }, company: 'co_1', companyName: 'Acme', plan: 'pro', box: 'box_1' }),
+    )
+    const onI = (await run('support.conversations_list', ANNA, { siteIds: ['i'] })).conversations
+    expect(onI.map((x: { id: string }) => x.id)).toEqual([customer.id])
+    expect(onI[0]).toMatchObject({ companyName: 'Acme', plan: 'pro', company: 'co_1', box: 'box_1', identity: { name: 'Pia', email: 'p@acme.de' } })
+    expect((await run('support.conversations_list', ANNA, { siteIds: ['s'] })).conversations.map((x: { id: string }) => x.id)).toEqual([web.id])
   })
 
   it('take over → reply → hand back → close, with events', async () => {
@@ -211,29 +214,30 @@ describe('duty', () => {
   })
 })
 
-describe('sites and secrets', () => {
-  it('create normalises origins and shows the secret once to a person at the keyboard only', async () => {
+describe('sites', () => {
+  it('create a website: normalises origins, no secret anywhere', async () => {
     const out = await run('support.site_create', ADA, { name: 'Shop', allowedOrigins: ['https://k.de/', 'https://k.de', 'http://localhost:5173'] })
-    expect(out.site).toMatchObject({ id: 'site-1', name: 'Shop', allowedOrigins: ['https://k.de', 'http://localhost:5173'] })
-    expect(out.secret).toBe('secret-2')
-    expect(out.site).not.toHaveProperty('secretSealed')
-    const viaAgent = await run('support.site_create', AGENT, { name: 'Docs', allowedOrigins: [] })
-    expect(viaAgent.secret).toBeNull()
-    const viaAssistant = await run('support.site_create', ADA_VIA_ASSISTANT, { name: 'Blog', allowedOrigins: [] })
-    expect(viaAssistant.secret).toBeNull()
-    expect(JSON.stringify(await run('support.sites_list', ANNA, {}))).not.toContain('secret-')
+    expect(out).toEqual({ site: expect.objectContaining({ id: 'site-1', name: 'Shop', kind: 'website', passIssuer: null, allowedOrigins: ['https://k.de', 'http://localhost:5173'] }) })
+    expect(JSON.stringify(await run('support.sites_list', ANNA, {}))).not.toMatch(/secret/i)
+    await refused(run('support.site_create', ADA, { name: 'Shop', passIssuer: 'https://cloud.k.de' }), 'invalid_input', /no pass issuer/)
   })
 
-  it('reveal and rotate: a person at the keyboard only; rotate replaces the secret', async () => {
-    const { site: s } = await run('support.site_create', ADA, { name: 'Shop', allowedOrigins: [] })
-    expect(await run('support.site_secret_reveal', ADA, { siteId: s.id })).toEqual({ siteId: s.id, secret: 'secret-2' })
-    for (const ctx of [AGENT, ADA_VIA_ASSISTANT, { ...ADA, principal: { ...ADA.principal, agentId: 'a1' } }]) {
-      await refused(run('support.site_secret_reveal', ctx, { siteId: s.id }), 'permission_denied', /person at the keyboard/)
-      await refused(run('support.site_secret_rotate', ctx, { siteId: s.id }), 'permission_denied', /person at the keyboard/)
-    }
-    expect((await run('support.site_secret_rotate', ADA, { siteId: s.id })).secret).toBe('secret-3')
-    expect((await run('support.site_secret_reveal', ADA, { siteId: s.id })).secret).toBe('secret-3')
-    await refused(run('support.site_secret_reveal', ADA, { siteId: 'nope' }), 'data_not_found')
+  it('create an instances site: a validated https pass issuer, no origins', async () => {
+    const out = await run('support.site_create', ADA, { name: 'eigenEnterprise customers', kind: 'instances', passIssuer: 'https://Cloud.eigenenterprise.app/' })
+    expect(out.site).toMatchObject({ kind: 'instances', passIssuer: 'https://cloud.eigenenterprise.app', allowedOrigins: [] })
+    await refused(run('support.site_create', ADA, { name: 'X', kind: 'instances' }), 'invalid_input', /needs passIssuer/)
+    await refused(run('support.site_create', ADA, { name: 'X', kind: 'instances', passIssuer: 'http://cloud.k.de' }), 'invalid_input', /https origin/)
+    await refused(run('support.site_create', ADA, { name: 'X', kind: 'instances', passIssuer: 'https://cloud.k.de/api' }), 'invalid_input', /more than an origin/)
+    await refused(run('support.site_create', ADA, { name: 'X', kind: 'instances', passIssuer: 'https://cloud.k.de', allowedOrigins: ['https://k.de'] }), 'invalid_input', /no allowed origins/)
+    // The kind decides what an update may change.
+    await refused(run('support.site_update', ADA, { siteId: out.site.id, allowedOrigins: ['https://k.de'] }), 'invalid_input', /no allowed origins/)
+    expect((await run('support.site_update', ADA, { siteId: out.site.id, passIssuer: 'https://cloud2.k.de' })).site.passIssuer).toBe('https://cloud2.k.de')
+    const web = await run('support.site_create', ADA, { name: 'Shop', allowedOrigins: [] })
+    await refused(run('support.site_update', ADA, { siteId: web.site.id, passIssuer: 'https://cloud.k.de' }), 'invalid_input', /no pass issuer/)
+  })
+
+  it('the agent reaches every site tool like a person (no UI-only actions)', async () => {
+    expect((await run('support.site_create', AGENT, { name: 'Docs', allowedOrigins: [] })).site.kind).toBe('website')
   })
 
   it('update replaces origins; style_set merges and validates', async () => {

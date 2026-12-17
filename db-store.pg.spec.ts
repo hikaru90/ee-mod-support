@@ -62,6 +62,9 @@ describe.skipIf(!url)('Support store (Postgres, module role)', () => {
     u.password = password
     sql = postgres(u.toString(), { prepare: false, max: 2, onnotice: () => {} })
     for (const { tag } of journal.entries) {
+      // A site from before 0004 holds a sealed secret; 0004_channels must erase it.
+      if (tag === '0004_channels')
+        await sql`INSERT INTO site (id, name, style, secret_sealed, secret_rotated_at) VALUES ('old', 'Old', '{}'::jsonb, 'sealed-old', now())`
       const statements = readFileSync(join(MIGRATIONS, `${tag}.sql`), 'utf8')
         .split('--> statement-breakpoint')
         .map((s) => s.trim())
@@ -87,6 +90,11 @@ describe.skipIf(!url)('Support store (Postgres, module role)', () => {
     expect(who).toEqual({ u: ROLE, s: ROLE })
     const tables = await owner`SELECT table_name FROM information_schema.tables WHERE table_schema = ${ROLE} ORDER BY table_name`
     expect(tables.map((r) => r.table_name)).toEqual(expect.arrayContaining(['conversation', 'desk_answer', 'duty_override', 'duty_slot', 'gap', 'knowledge_chunk', 'knowledge_source', 'message', 'pipeline_step', 'rules', 'site']))
+    // 0004_channels: the stored secret is erased, the site became a website.
+    expect(await sql`SELECT secret_sealed, secret_rotated_at, kind, pass_issuer FROM site WHERE id = 'old'`).toEqual([
+      { secret_sealed: null, secret_rotated_at: null, kind: 'website', pass_issuer: null },
+    ])
+    await sql`DELETE FROM site WHERE id = 'old'`
     // Nothing of the company schema: the module role has no usage on public (core migration 0256).
     const [{ usage }] = await sql`SELECT has_schema_privilege('public', 'USAGE') AS usage`
     expect(usage).toBe(false)

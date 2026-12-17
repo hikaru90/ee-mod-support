@@ -56,8 +56,12 @@ export type ConversationView = {
   id: string
   siteId: string
   tier: 'visitor' | 'user' | 'pro'
-  identity: { userId: string; email: string | null; name: string | null } | null
+  identity: { email: string | null; name: string | null } | null
   email: string | null
+  company: string | null
+  companyName: string | null
+  plan: 'pro' | 'free' | null
+  box: string | null
   state: 'open' | 'waiting' | 'with_person' | 'closed'
   holderId: string | null
   area: string | null
@@ -91,7 +95,7 @@ export type StyleView = {
   greeting: string
   suggestedQuestions: string[]
 }
-export type SiteView = { id: string; name: string; allowedOrigins: string[]; style: StyleView; secretRotatedAt: string; createdAt: string }
+export type SiteView = { id: string; name: string; kind: 'website' | 'instances'; allowedOrigins: string[]; passIssuer: string | null; style: StyleView; createdAt: string }
 export type DutyView = {
   defaultPersonId: string | null
   slots: Array<{ id: string; personId: string; weekday: number; start: string; end: string; timeZone: string }>

@@ -11,7 +11,8 @@ import { visitorStrings } from './messages'
  * host sets the response's Content-Security-Policy header to `frame-ancestors` and replaces any other.
  */
 
-export type ChatPageInput = { site: Site; locale: Locale; retentionMonths: number; nonce: string }
+/** `parents`: the origins whose postMessage the page believes (a website's allowed origins, or the verified pass's). */
+export type ChatPageInput = { site: Site; parents: readonly string[]; locale: Locale; retentionMonths: number; nonce: string }
 
 const COLOR = /^#[0-9a-fA-F]{3,8}$/
 const URL_RE = /^https:\/\/[^\s"'<>]+$/
@@ -46,7 +47,7 @@ export function chatPageCsp(nonce: string): string {
   ].join('; ')
 }
 
-export function renderChatPage({ site, locale, retentionMonths, nonce }: ChatPageInput): string {
+export function renderChatPage({ site, parents, locale, retentionMonths, nonce }: ChatPageInput): string {
   if (!/^[A-Za-z0-9+/=]{16,}$/.test(nonce)) throw new Error('support: the chat page needs a base64 nonce')
   const s = site.style
   const accent = color('accentColor', s.accentColor)
@@ -56,7 +57,9 @@ export function renderChatPage({ site, locale, retentionMonths, nonce }: ChatPag
   const avatar = s.botAvatarUrl && URL_RE.test(s.botAvatarUrl) ? s.botAvatarUrl : null
   const config = {
     site: site.id,
-    parents: site.allowedOrigins,
+    // instances: the chat starts only with a pass from an allowed parent (no anonymous chat there).
+    instances: site.kind === 'instances',
+    parents,
     strings: visitorStrings(locale, retentionMonths),
     botName: s.botName,
     botAvatarUrl: avatar,
@@ -146,13 +149,15 @@ const PAGE_SCRIPT = String.raw`(() => {
 const cfg = JSON.parse(document.getElementById('cfg').textContent)
 const S = cfg.strings
 const base = location.pathname.replace(/\/chat$/, '')
-const qs = '?site=' + encodeURIComponent(cfg.site)
+let pass = null
+let person = null
+// Every call names the site; on an instances site also the pass the parent sent (postMessage only).
+const q = () => '?site=' + encodeURIComponent(cfg.site) + (pass ? '&pass=' + encodeURIComponent(pass) : '')
 const KEY = 'ee-support:' + cfg.site
 const $ = (id) => document.getElementById(id)
 const log = $('log')
 let token = null
 try { token = localStorage.getItem(KEY) } catch (e) { token = null }
-let identity = null
 let parentOrigin = null
 let conversation = null
 let canTalk = false
@@ -230,7 +235,7 @@ function refreshBar() {
 async function api(path, body, method) {
   const headers = { 'content-type': 'application/json' }
   if (token) headers['x-ee-visitor'] = token
-  const res = await fetch(base + path + qs, { method: method || 'POST', headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'omit' })
+  const res = await fetch(base + path + q(), { method: method || 'POST', headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'omit' })
   let data = null
   try { data = await res.json() } catch (e) { data = null }
   if (!res.ok) {
@@ -260,7 +265,7 @@ function stateNote() {
 }
 
 async function start() {
-  const data = await api('/api/session', { identity })
+  const data = await api('/api/session', {})
   token = data.visitorToken
   try { localStorage.setItem(KEY, token) } catch (e) { /* storage blocked: this page view only */ }
   conversation = data.conversation
@@ -278,7 +283,9 @@ async function send(text) {
   if (!text) return
   $('send').disabled = true
   try {
-    const data = await api('/api/messages', { text, identity, language: navigator.language || null })
+    const body = { text, language: navigator.language || null }
+    if (cfg.instances) body.person = person
+    const data = await api('/api/messages', body)
     if (privacyShown) { const p = $('privacy'); if (p) p.remove(); const c = $('chips'); if (c) c.remove(); privacyShown = false }
     addMessage(data.message)
     conversation = data.conversation
@@ -295,7 +302,7 @@ async function stream() {
   streaming = ctrl
   let ended = false
   try {
-    const res = await fetch(base + '/api/events' + qs, { headers: { 'x-ee-visitor': token, accept: 'text/event-stream' }, signal: ctrl.signal, credentials: 'omit' })
+    const res = await fetch(base + '/api/events' + q(), { headers: { 'x-ee-visitor': token, accept: 'text/event-stream' }, signal: ctrl.signal, credentials: 'omit' })
     if (!res.ok || !res.body) throw new Error('events: HTTP ' + res.status)
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
     let buf = ''
@@ -359,24 +366,36 @@ $('email-form').addEventListener('submit', async (ev) => {
 })
 $('close').addEventListener('click', () => { if (parentOrigin) window.parent.postMessage({ type: 'ee-support:close' }, parentOrigin) })
 
-// Framed by the widget: ask the page for the signed identity (postMessage, never the URL). Only the
-// direct parent on an allowed origin is believed. Not framed: an anonymous visitor.
+// Framed by the widget: ask the page who is chatting (postMessage, never the URL). Only the direct
+// parent on an allowed origin is believed. A website chat is anonymous anyway: not framed, or no
+// answer, it starts as a visitor. An instances chat needs the pass (plus the person's name and email,
+// as the instance states them) from an allowed parent, or it does not start.
+const str = (v, max) => (typeof v === 'string' && v.trim() && v.length <= max ? v.trim() : null)
 if (window.parent === window) {
-  start().catch(failed)
+  if (cfg.instances) note(S.visitor_unavailable)
+  else start().catch(failed)
 } else {
   let started = false
   const go = () => { if (!started) { started = true; start().catch(failed) } }
   window.addEventListener('message', (ev) => {
     if (ev.source !== window.parent || cfg.parents.indexOf(ev.origin) < 0) return
     const d = ev.data
-    if (!d || d.type !== 'ee-support:identity') return
+    if (!d || d.type !== 'ee-support:visitor') return
+    if (cfg.instances) {
+      pass = str(d.pass, 8192)
+      if (!pass) { console.error('support chat: the embedding instance sent no pass'); return }
+      person = { name: str(d.name, 200), email: str(d.email, 320) }
+    }
     parentOrigin = ev.origin
     $('close').hidden = false
-    identity = typeof d.identity === 'string' && d.identity ? d.identity : null
     go()
   })
   window.parent.postMessage({ type: 'ee-support:ready' }, '*')
-  // The widget answers at once; if no allowed parent ever does, the visitor is anonymous.
-  setTimeout(() => { if (!started) { console.error('support chat: no identity from the embedding page; chatting as a visitor'); go() } }, 5000)
+  // The widget answers at once. If no allowed parent ever does: a website chat starts anonymous; an instances chat can't.
+  setTimeout(() => {
+    if (started) return
+    if (cfg.instances) { console.error('support chat: no pass from the embedding instance'); note(S.visitor_unavailable) }
+    else go()
+  }, 5000)
 }
 })()`

@@ -3,15 +3,20 @@ import { visitorPrincipal, type PublicSurface } from 'eigen-sdk/official'
 import { createMemoryFeed, type Feed } from '../feed'
 import { InMemorySupportStore } from '../memory-store'
 import type { VisitorMessageInput } from '../pipeline'
-import { site } from '../store-contract'
+import { instancesSite, site } from '../store-contract'
 import type { SupportEvent } from '../types'
-import { signIdentity, visitorSessionOf, VISITOR_HEADER } from './identity'
+import { visitorSessionOf, VISITOR_HEADER } from './identity'
+import type { PassKeys } from './pass'
+import { ISSUER, passKeyPair, passPayload, signPass } from './pass-fixtures'
 import { createSupportPublicSurface, RATE_LIMIT } from './surface'
 
 const NOW = new Date('2026-12-14T10:00:00Z')
-const SECRET = 'the-secret'
 const TOKEN = 'a'.repeat(43)
-const proToken = () => signIdentity({ userId: 'u1', email: 'p@k.de', name: 'P', tier: 'pro', exp: NOW.getTime() / 1000 + 600 }, SECRET)
+const CLOUD = passKeyPair('k1')
+const passKeys: PassKeys = async (issuer, kid) => (issuer === ISSUER && kid === CLOUD.kid ? CLOUD.publicKey : null)
+const proPass = () => signPass(passPayload({ plan: 'pro' }), CLOUD.privateKey)
+const freePass = () => signPass(passPayload({ plan: 'free', company: 'co_2', companyName: 'Beta' }), CLOUD.privateKey)
+const ANNA_AT_ACME = { name: 'Pia', email: 'p@acme.de' }
 
 let store: InMemorySupportStore
 let feed: Feed
@@ -28,12 +33,13 @@ beforeEach(async () => {
   emitted = []
   consents = []
   brand = null
-  await store.addSite({ ...site('site_1'), secretSealed: `sealed:${SECRET}` })
+  await store.addSite(site('site_1'))
+  await store.addSite({ ...instancesSite('site_i'), passIssuer: ISSUER })
   surface = createSupportPublicSurface(async () => ({
     now: () => NOW,
     store,
     emit: async (type) => void emitted.push(type),
-    openSecret: async (_id, sealed) => sealed.slice('sealed:'.length),
+    passKeys,
     members: async () => [{ id: 'anna', name: 'Anna', roles: ['member'] }],
     feed,
     onVisitorMessage: async (input) => void pipeline.push(input),
@@ -43,9 +49,10 @@ beforeEach(async () => {
   }))
 })
 
-async function call(method: string, pattern: string, opts: { body?: unknown; token?: string | null; site?: string; signal?: AbortSignal } = {}) {
+async function call(method: string, pattern: string, opts: { body?: unknown; token?: string | null; site?: string; pass?: string; signal?: AbortSignal } = {}) {
   const route = surface.routes.find((r) => r.pattern === pattern)!
   const url = new URL(`https://os.k.de/pub/support${pattern}?site=${opts.site ?? 'site_1'}`)
+  if (opts.pass !== undefined) url.searchParams.set('pass', opts.pass)
   const headers: Record<string, string> = { 'content-type': 'application/json' }
   const token = opts.token === undefined ? TOKEN : opts.token
   if (token) headers[VISITOR_HEADER] = token
@@ -63,6 +70,17 @@ describe('support public surface', () => {
     expect(await surface.allowedOrigins(q('nope'))).toEqual([])
   })
 
+  it('an instances site allows exactly the verified pass’s origins, none without a valid pass', async () => {
+    const q = (pass: string | null) => {
+      const url = new URL('https://os.k.de/pub/support/chat?site=site_i')
+      if (pass !== null) url.searchParams.set('pass', pass)
+      return { url, params: {}, route: '/chat', request: new Request(url) }
+    }
+    expect(await surface.allowedOrigins(q(proPass()))).toEqual(['https://acme.eigenenterprise.app'])
+    expect(await surface.allowedOrigins(q(null))).toEqual([])
+    expect(await surface.allowedOrigins(q(signPass(passPayload(), passKeyPair('k1').privateKey)))).toEqual([])
+  })
+
   it('session: issues a token on first contact; no chat until the first message', async () => {
     const res = await call('POST', '/api/session', { token: null, body: {} })
     expect(res.headers.get(VISITOR_HEADER)).toBe(TOKEN)
@@ -70,25 +88,76 @@ describe('support public surface', () => {
     expect(await store.conversations({ limit: 10 })).toEqual([])
   })
 
-  it('a message starts the chat (tier from the verified identity), is stored by hash of the token, and runs the pipeline', async () => {
-    const res = await call('POST', '/api/messages', { body: { text: 'Hi', identity: proToken(), language: 'de-DE' } })
+  it('a website message starts an anonymous visitor chat, stored by hash of the token, and runs the pipeline', async () => {
+    const res = await call('POST', '/api/messages', { body: { text: 'Hi', language: 'de-DE' } })
     expect(res.status).toBe(201)
     const body = await res.json()
-    expect(body.conversation).toMatchObject({ tier: 'pro', state: 'open', canTalkToPerson: true })
+    expect(body.conversation).toMatchObject({ tier: 'visitor', state: 'open', canTalkToPerson: false })
     const [c] = await store.conversations({ limit: 10 })
-    expect(c).toMatchObject({ visitorSession: visitorSessionOf(TOKEN), tier: 'pro', identity: { userId: 'u1' }, email: 'p@k.de', language: 'de-DE' })
+    expect(c).toMatchObject({ visitorSession: visitorSessionOf(TOKEN), tier: 'visitor', identity: null, company: null, plan: null, email: null, language: 'de-DE' })
     expect(emitted).toEqual(['support.conversation_started'])
     await settle()
     expect(pipeline).toEqual([{ conversationId: c.id, messageId: body.message.id, talkToPerson: false }])
-    // The tier stays what it was verified with: a later bad identity changes nothing.
-    await call('POST', '/api/messages', { body: { text: 'again', identity: 'forged' } })
+  })
+
+  it('a website chat is anonymous: a person, or a pass, changes nothing', async () => {
+    expect((await call('POST', '/api/messages', { body: { text: 'Hi', person: ANNA_AT_ACME } })).status).toBe(400)
+    await call('POST', '/api/messages', { pass: proPass(), body: { text: 'Hi' } })
+    expect((await store.conversations({ limit: 1 }))[0].tier).toBe('visitor')
+  })
+
+  it('an instances site refuses everything without a valid pass (no anonymous chat)', async () => {
+    const forged = signPass(passPayload(), passKeyPair('k1').privateKey)
+    for (const pass of [undefined, 'garbage', forged]) {
+      for (const [method, pattern, body] of [
+        ['POST', '/api/session', {}],
+        ['POST', '/api/messages', { text: 'Hi' }],
+        ['GET', '/api/look', undefined],
+        ['GET', '/api/events', undefined],
+      ] as const) {
+        const res = await call(method, pattern, { site: 'site_i', pass, body })
+        expect(res.status, `${pattern} ${pass}`).toBe(403)
+        expect((await res.json()).error).toMatch(/needs a valid pass/)
+      }
+      expect((await call('GET', '/chat', { site: 'site_i', pass })).status).toBe(403)
+    }
+    expect(await store.conversations({ limit: 10 })).toEqual([])
+  })
+
+  it('an instances chat with a pro pass is pro, keeps the company and the person as the instance states them', async () => {
+    const session = await (await call('POST', '/api/session', { site: 'site_i', pass: proPass(), token: null, body: {} })).json()
+    expect(session.canTalkToPerson).toBe(true)
+    const res = await call('POST', '/api/messages', { site: 'site_i', pass: proPass(), body: { text: 'Hi', person: ANNA_AT_ACME } })
+    expect(res.status).toBe(201)
+    const [c] = await store.conversations({ limit: 10 })
+    expect(c).toMatchObject({ siteId: 'site_i', tier: 'pro', identity: ANNA_AT_ACME, email: 'p@acme.de', company: 'co_1', companyName: 'Acme', plan: 'pro', box: 'box_1' })
+    expect((await call('POST', '/api/person', { site: 'site_i', pass: proPass(), body: {} })).status).toBe(202)
+    // The tier is fixed at the start: a later free pass changes nothing.
+    await call('POST', '/api/messages', { site: 'site_i', pass: freePass(), body: { text: 'again' } })
     expect((await store.conversation(c.id))!.tier).toBe('pro')
+  })
+
+  it('an instances chat with a free pass is a user: AI only, no person', async () => {
+    await call('POST', '/api/messages', { site: 'site_i', pass: freePass(), body: { text: 'Hi', person: { name: null, email: null } } })
+    const [c] = await store.conversations({ limit: 10 })
+    expect(c).toMatchObject({ tier: 'user', identity: { name: null, email: null }, companyName: 'Beta', plan: 'free' })
+    expect((await call('POST', '/api/person', { site: 'site_i', pass: freePass(), body: {} })).status).toBe(403)
+  })
+
+  it('a pass key fetch that fails throws (loud), never lets the chat in', async () => {
+    surface = createSupportPublicSurface(async () => ({
+      now: () => NOW, store, emit: async () => {}, members: async () => [], feed,
+      passKeys: async () => { throw new Error('cloud down') },
+      onVisitorMessage: async () => {}, onConsent: async () => {}, brandColors: async () => null, newVisitorToken: () => TOKEN,
+    }))
+    await expect(call('POST', '/api/messages', { site: 'site_i', pass: proPass(), body: { text: 'Hi' } })).rejects.toThrow(/cloud down/)
+    expect(await store.conversations({ limit: 10 })).toEqual([])
   })
 
   it('a pipeline failure is logged, not thrown at the visitor', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
     surface = createSupportPublicSurface(async () => ({
-      now: () => NOW, store, emit: async () => {}, openSecret: async () => SECRET, members: async () => [], feed,
+      now: () => NOW, store, emit: async () => {}, passKeys, members: async () => [], feed,
       onVisitorMessage: async () => { throw new Error('jev down') }, onConsent: async () => {}, brandColors: async () => null, newVisitorToken: () => TOKEN,
     }))
     expect((await call('POST', '/api/messages', { body: { text: 'Hi' } })).status).toBe(201)
@@ -101,8 +170,8 @@ describe('support public surface', () => {
     await call('POST', '/api/messages', { body: { text: 'Hi' } })
     expect((await call('POST', '/api/person', { body: {} })).status).toBe(403)
     const other = 'b'.repeat(43)
-    const sent = await (await call('POST', '/api/messages', { token: other, body: { text: 'Help', identity: proToken() } })).json()
-    expect((await call('POST', '/api/person', { token: other, body: {} })).status).toBe(202)
+    const sent = await (await call('POST', '/api/messages', { site: 'site_i', pass: proPass(), token: other, body: { text: 'Help' } })).json()
+    expect((await call('POST', '/api/person', { site: 'site_i', pass: proPass(), token: other, body: {} })).status).toBe(202)
     await settle()
     expect(pipeline.at(-1)).toMatchObject({ messageId: sent.message.id, talkToPerson: true })
   })

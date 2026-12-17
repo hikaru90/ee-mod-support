@@ -4,6 +4,7 @@ import { assertOverride, assertSlot, whoIsOnDuty } from './duty'
 import { reachesPerson } from './escalation'
 import type { Feed } from './feed'
 import { escapeHtml } from './public/chat-page'
+import { issuerOf } from './public/pass'
 import { primaryLanguage } from './pipeline/text'
 import {
   CONVERSATION_STATES,
@@ -11,13 +12,14 @@ import {
   LAUNCHER_ICONS,
   LAUNCHER_POSITIONS,
   MOODS,
+  PASS_PLANS,
+  SITE_KINDS,
   SUPPORT_MODULE_ID,
   TIERS,
   type Conversation,
   type Gap,
   type Message,
   type Site,
-  type SiteView,
   type SupportEvent,
   type SupportStore,
 } from './types'
@@ -30,20 +32,16 @@ import {
  *  - every member reads the desk and works conversations (take over, reply, hand back, close, file);
  *  - only a person takes a conversation over and replies in it (the visitor sees a person join);
  *  - a member sets their own duty override ("I'm covering"); admins set anyone's, and the weekly duty,
- *    rules, sites, style and knowledge sources;
- *  - a site's identity-signing secret is shown only to a person at the keyboard (never the agent, a
- *    co-worker, or a person's assistant conversation): on create, rotate and reveal.
+ *    rules, sites, style and knowledge sources.
+ * No site holds a secret (plan/phase-support-channels.md §1): a website chat is anonymous, an
+ * instances chat is proven by Cloud's signed pass (public/pass.ts).
  */
 
 export type SupportDeps = {
   now: () => Date
   store: SupportStore
   emit: (type: SupportEvent, payload: Record<string, unknown>) => Promise<void>
-  /** Seals / opens a site's secret with the host seal (ctx.secrets). */
-  sealSecret: (siteId: string, secret: string) => Promise<string>
-  openSecret: (siteId: string, sealed: string) => Promise<string>
-  /** A new random secret and a new public site id. */
-  newSecret: () => string
+  /** A new public site id. */
   newSiteId: () => string
   /** The company's people (names for the desk; duty must name members). */
   members: () => Promise<ModuleMember[]>
@@ -81,17 +79,6 @@ const id = z.string().min(1).max(200)
 function personOf(ctx: ToolContext, what: string): string {
   if (ctx.principal.kind !== 'human') throw toolRefusal('permission_denied', `Only a person ${what}; this principal acts for no one.`)
   return ctx.principal.id
-}
-
-/** A person at the keyboard: a human principal, not acting through an agent or an assistant conversation. */
-function atTheKeyboard(ctx: ToolContext): boolean {
-  const p = ctx.principal
-  return p.kind === 'human' && !p.agentId && p.via !== 'brain' && !ctx.conversation
-}
-
-function requireKeyboard(ctx: ToolContext): void {
-  if (!atTheKeyboard(ctx))
-    throw toolRefusal('permission_denied', 'A site secret is shown only to a person at the keyboard, in Support settings; never to the agent or an assistant.')
 }
 
 const isAdmin = (ctx: ToolContext) => ctx.principal.roles.includes('admin')
@@ -139,6 +126,10 @@ const conversationWire = (c: Conversation) => ({
   tier: c.tier,
   identity: c.identity,
   email: c.email,
+  company: c.company,
+  companyName: c.companyName,
+  plan: c.plan,
+  box: c.box,
   state: c.state,
   holderId: c.holderId,
   area: c.area,
@@ -172,12 +163,13 @@ const gapWire = (g: Gap) => ({
   answeredBy: g.answeredBy,
 })
 
-const siteWire = (s: Site | SiteView) => ({
+const siteWire = (s: Site) => ({
   id: s.id,
   name: s.name,
+  kind: s.kind,
   allowedOrigins: s.allowedOrigins,
+  passIssuer: s.passIssuer,
   style: s.style,
-  secretRotatedAt: s.secretRotatedAt.toISOString(),
   createdAt: s.createdAt.toISOString(),
 })
 
@@ -185,8 +177,12 @@ const conversationSchema = z.object({
   id: z.string(),
   siteId: z.string(),
   tier: z.enum(TIERS),
-  identity: z.object({ userId: z.string(), email: z.string().nullable(), name: z.string().nullable() }).nullable(),
+  identity: z.object({ email: z.string().nullable(), name: z.string().nullable() }).nullable(),
   email: z.string().nullable(),
+  company: z.string().nullable(),
+  companyName: z.string().nullable(),
+  plan: z.enum(PASS_PLANS).nullable(),
+  box: z.string().nullable(),
   state: z.enum(CONVERSATION_STATES),
   holderId: z.string().nullable(),
   area: z.string().nullable(),
@@ -217,6 +213,7 @@ const listInput = z
     tiers: z.array(z.enum(TIERS)).optional(),
     areas: z.array(z.string().min(1)).optional(),
     moods: z.array(z.enum(MOODS)).optional(),
+    siteIds: z.array(id).max(50).optional().describe('Only chats on these sites (channels; support.sites_list).'),
     limit: z.number().int().min(1).max(200).default(50),
   })
   .strict()
@@ -259,8 +256,18 @@ export function originOf(raw: string): string {
 }
 
 const originsInput = z.array(z.string().min(1).max(300)).max(50)
-const siteCreateInput = z.object({ name: z.string().trim().min(1).max(100), allowedOrigins: originsInput }).strict()
-const siteUpdateInput = z.object({ siteId: id, name: z.string().trim().min(1).max(100).optional(), allowedOrigins: originsInput.optional() }).strict()
+const issuerInput = z.string().min(1).max(300)
+const siteCreateInput = z
+  .object({
+    name: z.string().trim().min(1).max(100),
+    kind: z.enum(SITE_KINDS).default('website').describe('website: a company website (allowed origins, anonymous visitors). instances: every hosted eigenEnterprise instance, proven by passes Cloud signs.'),
+    allowedOrigins: originsInput.optional().describe('website only: the origins it may be embedded on (https://example.com).'),
+    passIssuer: issuerInput.optional().describe('instances only: the https origin of the Cloud whose passes are trusted (https://cloud.eigenenterprise.app).'),
+  })
+  .strict()
+const siteUpdateInput = z
+  .object({ siteId: id, name: z.string().trim().min(1).max(100).optional(), allowedOrigins: originsInput.optional(), passIssuer: issuerInput.optional() })
+  .strict()
 const siteIdInput = z.object({ siteId: id }).strict()
 
 const COLOR = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'a colour as #RRGGBB')
@@ -309,7 +316,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       name: 'support.conversations_list',
       module: SUPPORT_MODULE_ID,
       summary:
-        'Support chats from the website, newest message first: state (open = the AI answers, waiting = waiting for us, with_person = a person holds it, closed), tier (visitor, user, pro), area, mood, who holds it. Filter by states (default: all but closed), tiers, areas, moods.',
+        'Support chats from the website, newest message first: state (open = the AI answers, waiting = waiting for us, with_person = a person holds it, closed), tier (visitor, user, pro), area, mood, who holds it. Filter by states (default: all but closed), tiers, areas, moods, sites (the channel: a website, or eigenEnterprise customers). A customer chat names the company and its plan.',
       auditClass: 'read',
       permission: MEMBERS,
       inputSchema: listInput,
@@ -318,7 +325,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
         const i = listInput.parse(input)
         const d = await deps()
         const states = i.states ?? CONVERSATION_STATES.filter((s) => s !== 'closed')
-        const cs = await d.store.conversations({ states, tiers: i.tiers, areas: i.areas, moods: i.moods, limit: i.limit })
+        const cs = await d.store.conversations({ states, tiers: i.tiers, areas: i.areas, moods: i.moods, siteIds: i.siteIds, limit: i.limit })
         return { conversations: cs.map(conversationWire), people: await namesOf(d, cs.map((c) => c.holderId)) }
       },
     },
@@ -326,7 +333,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       name: 'support.conversation_get',
       module: SUPPORT_MODULE_ID,
       summary:
-        'One support chat: the visitor (tier, signed identity, email), its state and holder, every message (visitor, bot or person) with the sources an AI answer rests on and Jev’s answers about each message, and its knowledge gaps.',
+        'One support chat: the visitor (tier; on the customers channel the company, its plan and the person as their instance states them; email), its state and holder, every message (visitor, bot or person) with the sources an AI answer rests on and Jev’s answers about each message, and its knowledge gaps.',
       auditClass: 'read',
       permission: MEMBERS,
       inputSchema: conversationInput,
@@ -571,7 +578,8 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
     {
       name: 'support.sites_list',
       module: SUPPORT_MODULE_ID,
-      summary: 'The websites the support chat runs on: id (the public data-site of the widget line), name, allowed origins, style, when the secret was last rotated. Never the secret.',
+      summary:
+        'The sites (channels) the support chat runs on: id (the public data-site of the widget line), name, kind (website: allowed origins, anonymous visitors; instances: every hosted eigenEnterprise instance, proven by Cloud-signed passes from passIssuer), style.',
       auditClass: 'read',
       permission: MEMBERS,
       inputSchema: none,
@@ -585,27 +593,34 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       name: 'support.site_create',
       module: SUPPORT_MODULE_ID,
       summary:
-        'Add a website for the support chat: a name and the origins it may be embedded on (https://example.com). Returns the public site id and, to a person at the keyboard only, the identity-signing secret, once (support.site_secret_reveal shows it again).',
+        'Add a site for the support chat. kind website (default): a name and the origins it may be embedded on (https://example.com); every chat there is an anonymous visitor (AI only). kind instances: a name and passIssuer, the https origin of the eigenEnterprise Cloud whose signed passes say which company and plan a chat is from (no origins). Returns the site with its public id. No secret.',
       auditClass: 'mutate',
       approvalRisk: 'internal',
       activity: (input) => `Added the support site ${(input as { name?: string }).name ?? ''}`.trim(),
       permission: ADMIN,
       inputSchema: siteCreateInput,
-      handler: async (ctx, input) => {
+      handler: async (_ctx, input) => {
         const i = siteCreateInput.parse(input)
         const d = await deps()
-        const allowedOrigins = [...new Set(asInput(() => i.allowedOrigins.map(originOf)))]
-        const siteId = d.newSiteId()
-        const secret = d.newSecret()
         const at = d.now()
-        const site = await d.store.addSite({ id: siteId, name: i.name, allowedOrigins, style: DEFAULT_STYLE, secretSealed: await d.sealSecret(siteId, secret), secretRotatedAt: at, createdAt: at })
-        return { site: siteWire(site), secret: atTheKeyboard(ctx) ? secret : null }
+        if (i.kind === 'website') {
+          if (i.passIssuer !== undefined) throw toolRefusal('invalid_input', 'A website has no pass issuer; passes are for kind instances.')
+          const allowedOrigins = [...new Set(asInput(() => (i.allowedOrigins ?? []).map(originOf)))]
+          const site = await d.store.addSite({ id: d.newSiteId(), name: i.name, kind: 'website', allowedOrigins, passIssuer: null, style: DEFAULT_STYLE, createdAt: at })
+          return { site: siteWire(site) }
+        }
+        if (i.allowedOrigins?.length) throw toolRefusal('invalid_input', 'An instances site has no allowed origins: each pass carries the origins of its instance.')
+        if (i.passIssuer === undefined) throw toolRefusal('invalid_input', 'An instances site needs passIssuer: the https origin of the Cloud that signs the passes (https://cloud.eigenenterprise.app).')
+        const passIssuer = asInput(() => issuerOf(i.passIssuer!))
+        const site = await d.store.addSite({ id: d.newSiteId(), name: i.name, kind: 'instances', allowedOrigins: [], passIssuer, style: DEFAULT_STYLE, createdAt: at })
+        return { site: siteWire(site) }
       },
     },
     {
       name: 'support.site_update',
       module: SUPPORT_MODULE_ID,
-      summary: 'Rename a support site or replace its allowed origins (https://example.com; the chat refuses to open inside any other site).',
+      summary:
+        'Rename a support site; for a website replace its allowed origins (https://example.com; the chat refuses to open inside any other site); for an instances site replace its pass issuer (an https origin). The kind stays.',
       auditClass: 'mutate',
       approvalRisk: 'internal',
       activity: () => 'Changed a support site',
@@ -614,46 +629,18 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       handler: async (_ctx, input) => {
         const i = siteUpdateInput.parse(input)
         const d = await deps()
-        await siteOf(d, i.siteId)
-        const patch: Partial<Pick<Site, 'name' | 'allowedOrigins'>> = {}
+        const site = await siteOf(d, i.siteId)
+        const patch: Partial<Pick<Site, 'name' | 'allowedOrigins' | 'passIssuer'>> = {}
         if (i.name !== undefined) patch.name = i.name
-        if (i.allowedOrigins !== undefined) patch.allowedOrigins = [...new Set(asInput(() => i.allowedOrigins!.map(originOf)))]
+        if (i.allowedOrigins !== undefined) {
+          if (site.kind !== 'website') throw toolRefusal('invalid_input', 'An instances site has no allowed origins: each pass carries the origins of its instance.')
+          patch.allowedOrigins = [...new Set(asInput(() => i.allowedOrigins!.map(originOf)))]
+        }
+        if (i.passIssuer !== undefined) {
+          if (site.kind !== 'instances') throw toolRefusal('invalid_input', 'A website has no pass issuer; passes are for kind instances.')
+          patch.passIssuer = asInput(() => issuerOf(i.passIssuer!))
+        }
         return { site: siteWire(await d.store.updateSite(i.siteId, patch)) }
-      },
-    },
-    {
-      name: 'support.site_secret_rotate',
-      module: SUPPORT_MODULE_ID,
-      summary:
-        'Make a new identity-signing secret for a support site and show it once: the old one stops working at once, so the company’s app must sign with the new one. A person at the keyboard only.',
-      auditClass: 'mutate',
-      approvalRisk: 'destructive',
-      activity: () => 'Rotated a support site’s secret',
-      permission: ADMIN,
-      inputSchema: siteIdInput,
-      handler: async (ctx, input) => {
-        const { siteId } = siteIdInput.parse(input)
-        requireKeyboard(ctx)
-        const d = await deps()
-        await siteOf(d, siteId)
-        const secret = d.newSecret()
-        const site = await d.store.setSiteSecret(siteId, await d.sealSecret(siteId, secret), d.now())
-        return { site: siteWire(site), secret }
-      },
-    },
-    {
-      name: 'support.site_secret_reveal',
-      module: SUPPORT_MODULE_ID,
-      summary: 'Show a support site’s identity-signing secret (the company’s app signs visitor identities with it). A person at the keyboard only; never the agent.',
-      auditClass: 'read',
-      permission: ADMIN,
-      inputSchema: siteIdInput,
-      handler: async (ctx, input) => {
-        const { siteId } = siteIdInput.parse(input)
-        requireKeyboard(ctx)
-        const d = await deps()
-        const site = await siteOf(d, siteId)
-        return { siteId, secret: await d.openSecret(siteId, site.secretSealed) }
       },
     },
     {

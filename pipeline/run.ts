@@ -239,7 +239,7 @@ export async function contactOnConsent(d: PipelineDeps, conversationId: string):
 
 /**
  * Creates the visitor's contact once per conversation, only when they gave their email after seeing the
- * consent line (consentAt, plan §2.4); a signed identity's email alone is no consent.
+ * consent line (consentAt, plan §2.4); an email the instance stated alone is no consent.
  */
 async function maybeContact(d: PipelineDeps, conv: Conversation, why: string): Promise<void> {
   const email = conv.email

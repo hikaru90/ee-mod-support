@@ -1,6 +1,7 @@
 import type postgres from 'postgres'
 import { assertOverride, assertSlot } from './duty'
 import {
+  assertSiteShape,
   DEFAULT_KNOWLEDGE,
   DEFAULT_RULES,
   FORMER_MEMBER,
@@ -32,6 +33,10 @@ type ConversationRow = {
   tier: Conversation['tier']
   identity: Conversation['identity']
   email: string | null
+  company: string | null
+  company_name: string | null
+  plan: Conversation['plan']
+  box: string | null
   state: Conversation['state']
   holder_id: string | null
   area: string | null
@@ -45,7 +50,7 @@ type ConversationRow = {
   consent_at: Date | null
 }
 
-const CONVERSATION_COLUMNS = `id::text, site_id, visitor_session, tier, identity, email, state, holder_id, area, mood, language,
+const CONVERSATION_COLUMNS = `id::text, site_id, visitor_session, tier, identity, email, company, company_name, plan, box, state, holder_id, area, mood, language,
   started_at, last_message_at, escalated_at, closed_at, email_asked_at, consent_at`
 
 const toConversation = (r: ConversationRow): Conversation => ({
@@ -55,6 +60,10 @@ const toConversation = (r: ConversationRow): Conversation => ({
   tier: r.tier,
   identity: r.identity,
   email: r.email,
+  company: r.company,
+  companyName: r.company_name,
+  plan: r.plan,
+  box: r.box,
   state: r.state,
   holderId: r.holder_id,
   area: r.area,
@@ -105,15 +114,18 @@ const toGap = (r: GapRow): Gap => ({
   answeredBy: r.answered_by,
 })
 
-type SiteRow = { id: string; name: string; allowed_origins: string[]; style: Style; secret_sealed: string; secret_rotated_at: Date; created_at: Date }
+type SiteRow = { id: string; name: string; kind: Site['kind']; allowed_origins: string[]; pass_issuer: string | null; style: Style; created_at: Date }
+
+/** The site columns the code reads (never secret_sealed / secret_rotated_at: erased in 0004, dropped later). */
+const SITE_COLUMNS = 'id, name, kind, allowed_origins, pass_issuer, style, created_at'
 
 const toSite = (r: SiteRow): Site => ({
   id: r.id,
   name: r.name,
+  kind: r.kind,
   allowedOrigins: r.allowed_origins,
+  passIssuer: r.pass_issuer,
   style: r.style,
-  secretSealed: r.secret_sealed,
-  secretRotatedAt: r.secret_rotated_at,
   createdAt: r.created_at,
 })
 
@@ -141,6 +153,7 @@ export class PgSupportStore implements SupportStore {
         AND (${f.tiers?.length ? f.tiers : null}::text[] IS NULL OR tier = ANY(${f.tiers?.length ? f.tiers : null}::text[]))
         AND (${f.areas?.length ? f.areas : null}::text[] IS NULL OR area = ANY(${f.areas?.length ? f.areas : null}::text[]))
         AND (${f.moods?.length ? f.moods : null}::text[] IS NULL OR mood = ANY(${f.moods?.length ? f.moods : null}::text[]))
+        AND (${f.siteIds?.length ? f.siteIds : null}::text[] IS NULL OR site_id = ANY(${f.siteIds?.length ? f.siteIds : null}::text[]))
       ORDER BY last_message_at DESC, id
       LIMIT ${f.limit}`
     return rows.map(toConversation)
@@ -171,8 +184,8 @@ export class PgSupportStore implements SupportStore {
     const [site] = await s`SELECT 1 FROM site WHERE id = ${c.siteId}`
     if (!site) throw new Error(`No support site ${c.siteId}`)
     const [r] = await s<ConversationRow[]>`
-      INSERT INTO conversation (site_id, visitor_session, tier, identity, email, state, holder_id, area, mood, language, started_at, last_message_at, escalated_at, closed_at, email_asked_at, consent_at)
-      VALUES (${c.siteId}, ${c.visitorSession}, ${c.tier}, ${c.identity === null ? null : s.json(c.identity as unknown as postgres.JSONValue)}, ${c.email}, ${c.state}, ${c.holderId}, ${c.area}, ${c.mood},
+      INSERT INTO conversation (site_id, visitor_session, tier, identity, email, company, company_name, plan, box, state, holder_id, area, mood, language, started_at, last_message_at, escalated_at, closed_at, email_asked_at, consent_at)
+      VALUES (${c.siteId}, ${c.visitorSession}, ${c.tier}, ${c.identity === null ? null : s.json(c.identity as unknown as postgres.JSONValue)}, ${c.email}, ${c.company}, ${c.companyName}, ${c.plan}, ${c.box}, ${c.state}, ${c.holderId}, ${c.area}, ${c.mood},
         ${c.language}, ${c.startedAt}, ${c.lastMessageAt}, ${c.escalatedAt}, ${c.closedAt}, ${c.emailAskedAt}, ${c.consentAt})
       RETURNING ${s.unsafe(CONVERSATION_COLUMNS)}`
     return toConversation(r)
@@ -329,41 +342,36 @@ export class PgSupportStore implements SupportStore {
   }
 
   async sites(): Promise<Site[]> {
-    const rows = await this.sql<SiteRow[]>`SELECT id, name, allowed_origins, style, secret_sealed, secret_rotated_at, created_at FROM site ORDER BY name, id`
+    const rows = await this.sql<SiteRow[]>`SELECT ${this.sql.unsafe(SITE_COLUMNS)} FROM site ORDER BY name, id`
     return rows.map(toSite)
   }
 
   async site(id: string): Promise<Site | null> {
-    const [r] = await this.sql<SiteRow[]>`SELECT id, name, allowed_origins, style, secret_sealed, secret_rotated_at, created_at FROM site WHERE id = ${id}`
+    const [r] = await this.sql<SiteRow[]>`SELECT ${this.sql.unsafe(SITE_COLUMNS)} FROM site WHERE id = ${id}`
     return r ? toSite(r) : null
   }
 
   async addSite(x: Site): Promise<Site> {
     const s = this.sql
+    assertSiteShape(x)
     if (await this.site(x.id)) throw new Error(`Support site ${x.id} already exists`)
     const [r] = await s<SiteRow[]>`
-      INSERT INTO site (id, name, allowed_origins, style, secret_sealed, secret_rotated_at, created_at)
-      VALUES (${x.id}, ${x.name}, ${x.allowedOrigins}::text[], ${s.json(x.style as unknown as postgres.JSONValue)}, ${x.secretSealed}, ${x.secretRotatedAt}, ${x.createdAt})
-      RETURNING id, name, allowed_origins, style, secret_sealed, secret_rotated_at, created_at`
+      INSERT INTO site (id, name, kind, allowed_origins, pass_issuer, style, created_at)
+      VALUES (${x.id}, ${x.name}, ${x.kind}, ${x.allowedOrigins}::text[], ${x.passIssuer}, ${s.json(x.style as unknown as postgres.JSONValue)}, ${x.createdAt})
+      RETURNING ${s.unsafe(SITE_COLUMNS)}`
     return toSite(r)
   }
 
-  async updateSite(id: string, patch: Partial<Pick<Site, 'name' | 'allowedOrigins' | 'style'>>): Promise<Site> {
+  async updateSite(id: string, patch: Partial<Pick<Site, 'name' | 'allowedOrigins' | 'passIssuer' | 'style'>>): Promise<Site> {
     const s = this.sql
     const cur = await this.site(id)
     if (!cur) throw new Error(`No support site ${id}`)
     const next = { ...cur, ...patch }
+    assertSiteShape(next)
     const [r] = await s<SiteRow[]>`
-      UPDATE site SET name = ${next.name}, allowed_origins = ${next.allowedOrigins}::text[], style = ${s.json(next.style as unknown as postgres.JSONValue)} WHERE id = ${id}
-      RETURNING id, name, allowed_origins, style, secret_sealed, secret_rotated_at, created_at`
-    return toSite(r)
-  }
-
-  async setSiteSecret(id: string, sealed: string, at: Date): Promise<Site> {
-    const [r] = await this.sql<SiteRow[]>`
-      UPDATE site SET secret_sealed = ${sealed}, secret_rotated_at = ${at} WHERE id = ${id}
-      RETURNING id, name, allowed_origins, style, secret_sealed, secret_rotated_at, created_at`
-    if (!r) throw new Error(`No support site ${id}`)
+      UPDATE site SET name = ${next.name}, allowed_origins = ${next.allowedOrigins}::text[], pass_issuer = ${next.passIssuer},
+        style = ${s.json(next.style as unknown as postgres.JSONValue)} WHERE id = ${id}
+      RETURNING ${s.unsafe(SITE_COLUMNS)}`
     return toSite(r)
   }
 

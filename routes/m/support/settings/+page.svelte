@@ -7,9 +7,10 @@
   import type { actions, load } from './+page.server'
 
   /**
-   * Support settings: duty (default person, weekly slots, covering), rules, websites (origins, the
-   * widget line, the secret, the look with a live preview) and the knowledge allowlist. Every button is
-   * a support.* tool; admins change most of it, every member can cover.
+   * Support settings: duty (default person, weekly slots, covering), rules, sites (a website's origins
+   * and widget line, or the eigenEnterprise-customers channel's pass issuer; the look with a live
+   * preview) and the knowledge allowlist. Every button is a support.* tool; admins change most of it,
+   * every member can cover. No site has a secret.
    */
   let { data, form }: PageProps<typeof load, typeof actions> = $props()
 
@@ -31,8 +32,6 @@
     rules: () => m.support_attempted_rules(),
     siteCreate: () => m.support_attempted_site_create(),
     siteUpdate: () => m.support_attempted_site_update(),
-    reveal: () => m.support_attempted_reveal(),
-    rotate: () => m.support_attempted_rotate(),
     style: () => m.support_attempted_style(),
     knowledge: () => m.support_attempted_knowledge(),
   } as const
@@ -64,10 +63,11 @@
   const preview = $derived(data.sites.find((s) => s.id === (previewSite ?? data.sites[0]?.id)) ?? null)
 
   const failure = $derived(form && 'error' in form ? form : null)
-  const secretShown = $derived(form && 'secret' in form && form.secret ? { siteId: form.siteId, secret: form.secret } : null)
   const saved = $derived(form && 'ok' in form ? form.action : null)
   const origin = typeof location === 'undefined' ? '' : location.origin
-  const widgetLine = (siteId: string) => `<script src="${origin}/support/widget.js" data-site="${siteId}" async></` + 'script>'
+  const widgetLine = (siteId: string) => `<script src="${origin}/pub/support/static/widget.js" data-site="${siteId}" async></` + 'script>'
+  // The kind of the site being added: a website (origins) or the eigenEnterprise-customers channel (pass issuer).
+  let newKind = $state<'website' | 'instances'>('website')
 </script>
 
 <svelte:head><title>{docTitle(m.support_settings_title())}</title></svelte:head>
@@ -228,32 +228,35 @@
     <!-- Websites + look -->
     <section class="space-y-4 rounded-2xl border border-border bg-card p-5" data-testid="support-sites">
       <h2 class="text-base font-medium">{m.support_sites_title()}</h2>
-      {#if secretShown}
-        <div class="space-y-1 rounded-lg border border-border p-3 text-sm" role="status" data-testid="support-secret">
-          <p class="text-muted-foreground">{m.support_site_secret_once()}</p>
-          <div class="flex items-center gap-2"><code class="[overflow-wrap:anywhere]">{secretShown.secret}</code><CopyButton value={secretShown.secret} label={m.support_site_secret_once()} /></div>
-        </div>
-      {/if}
       {#each data.sites as s (s.id)}
-        <article class="space-y-3 border-t border-border pt-4 first:border-t-0 first:pt-0">
-          <p class="text-xs text-muted-foreground">{m.support_embed_line()}</p>
-          <div class="flex items-center gap-2"><code class="text-xs [overflow-wrap:anywhere]">{widgetLine(s.id)}</code><CopyButton value={widgetLine(s.id)} label={m.support_embed_line()} /></div>
+        <article class="space-y-3 border-t border-border pt-4 first:border-t-0 first:pt-0" data-testid="support-site" data-kind={s.kind}>
+          <p class="text-xs font-medium text-muted-foreground">{s.kind === 'instances' ? m.support_kind_instances() : m.support_kind_website()}</p>
+          {#if s.kind === 'instances'}
+            <p class="text-xs text-muted-foreground">{m.support_instances_explained({ issuer: s.passIssuer ?? '' })}</p>
+            <div class="flex items-center gap-2"><span class="text-xs">{m.support_site_id()}</span><code class="text-xs">{s.id}</code><CopyButton value={s.id} label={m.support_site_id()} /></div>
+          {:else}
+            <p class="text-xs text-muted-foreground">{m.support_embed_line()}</p>
+            <div class="flex items-center gap-2"><code class="text-xs [overflow-wrap:anywhere]">{widgetLine(s.id)}</code><CopyButton value={widgetLine(s.id)} label={m.support_embed_line()} /></div>
+          {/if}
           {#if data.admin}
             <form method="post" action="?/siteUpdate" use:enhance class="space-y-2">
               <input type="hidden" name="siteId" value={s.id} />
               <div class="space-y-1"><Label for={`name-${s.id}`}>{m.support_site_name()}</Label><Input id={`name-${s.id}`} name="name" value={s.name} /></div>
-              <div class="space-y-1">
-                <Label for={`origins-${s.id}`}>{m.support_site_origins()}</Label>
-                <Textarea id={`origins-${s.id}`} name="origins" rows={2} value={s.allowedOrigins.join('\n')} />
-                <p class="text-xs text-muted-foreground">{m.support_site_origins_help()}</p>
-              </div>
+              {#if s.kind === 'instances'}
+                <div class="space-y-1">
+                  <Label for={`issuer-${s.id}`}>{m.support_site_issuer()}</Label>
+                  <Input id={`issuer-${s.id}`} name="passIssuer" type="url" value={s.passIssuer ?? ''} required />
+                  <p class="text-xs text-muted-foreground">{m.support_site_issuer_help()}</p>
+                </div>
+              {:else}
+                <div class="space-y-1">
+                  <Label for={`origins-${s.id}`}>{m.support_site_origins()}</Label>
+                  <Textarea id={`origins-${s.id}`} name="origins" rows={2} value={s.allowedOrigins.join('\n')} />
+                  <p class="text-xs text-muted-foreground">{m.support_site_origins_help()}</p>
+                </div>
+              {/if}
               <Button type="submit" size="sm">{m.support_save()}</Button>
             </form>
-            <div class="flex flex-wrap items-center gap-2">
-              <form method="post" action="?/reveal" use:enhance><input type="hidden" name="siteId" value={s.id} /><Button type="submit" size="sm" variant="outline">{m.support_site_reveal()}</Button></form>
-              <form method="post" action="?/rotate" use:enhance><input type="hidden" name="siteId" value={s.id} /><Button type="submit" size="sm" variant="outline">{m.support_site_rotate()}</Button></form>
-              <span class="text-xs text-muted-foreground">{m.support_site_rotate_warning()}</span>
-            </div>
 
             <form method="post" action="?/style" use:enhance class="grid gap-3 border-t border-border pt-3 sm:grid-cols-2" onfocusin={() => (previewSite = s.id)}>
               <h3 class="text-sm font-medium sm:col-span-2">{m.support_style_title()}</h3>
@@ -291,7 +294,7 @@
               <div class="sm:col-span-2"><Button type="submit" size="sm">{m.support_save()}</Button>{@render savedNote('style')}</div>
             </form>
           {:else}
-            <p class="text-sm">{s.name}: {s.allowedOrigins.join(', ')}</p>
+            <p class="text-sm">{s.name}: {s.kind === 'instances' ? s.passIssuer : s.allowedOrigins.join(', ')}</p>
           {/if}
         </article>
       {:else}
@@ -300,12 +303,28 @@
 
       {#if data.admin}
         <form method="post" action="?/siteCreate" use:enhance class="space-y-2 border-t border-border pt-4">
-          <div class="space-y-1"><Label for="new-name">{m.support_site_name()}</Label><Input id="new-name" name="name" required /></div>
           <div class="space-y-1">
-            <Label for="new-origins">{m.support_site_origins()}</Label>
-            <Textarea id="new-origins" name="origins" rows={2} placeholder="https://example.com" />
-            <p class="text-xs text-muted-foreground">{m.support_site_origins_help()}</p>
+            <Label for="new-kind">{m.support_site_kind()}</Label>
+            <select id="new-kind" name="kind" bind:value={newKind} class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" data-testid="support-new-kind">
+              <option value="website">{m.support_kind_website()}</option>
+              <option value="instances">{m.support_kind_instances()}</option>
+            </select>
+            <p class="text-xs text-muted-foreground">{newKind === 'instances' ? m.support_kind_instances_help() : m.support_kind_website_help()}</p>
           </div>
+          <div class="space-y-1"><Label for="new-name">{m.support_site_name()}</Label><Input id="new-name" name="name" required /></div>
+          {#if newKind === 'instances'}
+            <div class="space-y-1">
+              <Label for="new-issuer">{m.support_site_issuer()}</Label>
+              <Input id="new-issuer" name="passIssuer" type="url" required placeholder="https://cloud.eigenenterprise.app" />
+              <p class="text-xs text-muted-foreground">{m.support_site_issuer_help()}</p>
+            </div>
+          {:else}
+            <div class="space-y-1">
+              <Label for="new-origins">{m.support_site_origins()}</Label>
+              <Textarea id="new-origins" name="origins" rows={2} placeholder="https://example.com" />
+              <p class="text-xs text-muted-foreground">{m.support_site_origins_help()}</p>
+            </div>
+          {/if}
           <Button type="submit" size="sm" data-testid="support-add-site">{m.support_site_add()}</Button>
         </form>
       {/if}
