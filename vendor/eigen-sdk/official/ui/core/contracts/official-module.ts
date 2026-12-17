@@ -247,6 +247,12 @@ export type OfficialModuleDefinition = {
    * `memberRemoved` deletes the member's rows in the module's own schema before the account goes.
    */
   lifecycle?: { memberRemoved?: (ctx: unknown, event: { memberId: string }) => Promise<void> }
+  /**
+   * Its event subscriptions (contracts/sdk/official/module.ts ModuleEventHandler), by kernel event
+   * type: called with the delivered event, the module context and the module's own registry call.
+   * Every type must be in the kernel event catalog, or the version is not loaded.
+   */
+  events?: Record<string, (event: unknown, ctx: unknown, call: unknown) => void | Promise<void>>
 }
 
 // ─── The island (a module page in the browser) ──────────────────────────────────────────────
@@ -315,8 +321,14 @@ export type IslandHostApi = {
   replaceState: (url: string, state: Record<string, unknown>) => void
   pushState: (url: string, state: Record<string, unknown>) => void
   pageState: () => Record<string, unknown>
-  /** Post a form action the way `use:enhance` does; resolves to the deserialized ActionResult. */
-  submit: (form: HTMLFormElement, submitter: HTMLElement | null) => Promise<unknown>
+  /**
+   * Post a form action the way `use:enhance` does; resolves to the deserialized ActionResult.
+   * `body`: the FormData the island's `enhance` captured when the form was submitted, before its
+   * `submit` callback ran, as SvelteKit sends it (a submit button the callback disables still sends
+   * its name/value; edits to `formData` in the callback go along). Islands built on an older kit
+   * call without it; the host then reads the form element at post time.
+   */
+  submit: (form: HTMLFormElement, submitter: HTMLElement | null, body?: FormData) => Promise<unknown>
   /** `$env/dynamic/public` of the core. */
   publicEnv: Record<string, string>
   /** The core's current `page.data` without `island`: the island's `page.data` = {...coreData(), ...props.data}. */

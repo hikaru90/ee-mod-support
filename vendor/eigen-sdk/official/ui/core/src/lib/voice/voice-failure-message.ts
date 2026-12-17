@@ -26,6 +26,8 @@ export function voiceFailureMessage(failure: VoiceFailure): string {
     case 'microphone':
     case 'empty':
       return VOICE_FAILURE_TEXT[failure.reason]
+    case 'no-microphone':
+      return m.voice_no_microphone()
     case 'chosen-microphone':
       return chosenMicrophoneMessage(failure.detail ?? null)
     case 'request':

@@ -98,3 +98,11 @@ export type { DriveActor, DriveErrorCode, DriveFilesPort, DriveGrantEntry, Drive
 // ── drive step 3 (appended): UUIDs (the office model's annotate needs them; the core re-exports) ──
 // The office model itself is the subpath eigen-sdk/official/office/..., never re-exported here.
 export * from './random-uuid'
+// ── CRM groundwork (appended): the interaction ledger (ctx.interactions; plan/phase-crm.md §3.1) ──
+export * from './interactions'
+// ── calls on the SDK (appended, coreApi 1.7.0): bell notices from a module (ctx.notifications) ──
+export * from './notifications'
+// ── CRM C5 (appended, coreApi 1.10.0): Email's audience, read-only (ctx.emailAudience; plan/phase-crm.md §6) ──
+export * from './email-audience'
+// ── support channels (appended, coreApi 1.11.0): whether the company's AI slots resolve (ctx.aiReadiness) ──
+export * from './ai-readiness'
