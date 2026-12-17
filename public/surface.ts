@@ -14,6 +14,7 @@ import { tierOfPlan, verifyPass, type PassKeys, type SupportPass } from './pass'
 /**
  * Support's public visitor surface (plan/phase-support.md §3.1, §7), under `/pub/support/…`:
  *
+ *   (every route takes `?site=…`, or `?pass=…` alone for the instances site)
  *   GET  /chat?site=…&lang=…        the chat page the widget frames (self-contained, no core shell)
  *   GET  /api/look?site=…           the launcher's look (the widget on the company's page reads it)
  *   POST /api/session?site=…        start/resume: issues the visitor token on first contact, returns the open chat
@@ -30,7 +31,8 @@ import { tierOfPlan, verifyPass, type PassKeys, type SupportPass } from './pass'
  * Two kinds of site (plan/phase-support-channels.md):
  *  - `website`: the site's allowed origins may frame the page and call the API; every chat is tier
  *    `visitor` (AI only). Nothing a visitor sends changes that.
- *  - `instances`: every request carries `?pass=` (the Cloud-signed pass, pass.ts), verified against the
+ *  - `instances`: at most one. An instance's widget names no site: a request with `?pass=` and no `?site=`
+ *    goes to it (none → 404 "no customers channel yet"). Every request carries `?pass=` (the Cloud-signed pass, pass.ts), verified against the
  *    site's pass issuer; without a valid one nothing is served (no anonymous chat). The pass's `origins`
  *    are the origins allowed to frame and call (the SDK host takes exact origins only, so this is the
  *    gate, tighter than any `https:`). Tier from the pass's plan: pro → `pro`, free → `user`. The
@@ -87,6 +89,7 @@ const messageBody = z
 // consent: the page sends it only from the form under the consent line (plan §2.4).
 const emailBody = z.object({ email: z.string().trim().max(320).pipe(z.email()), consent: z.literal(true) }).strict()
 const REFUSED = 'This chat is not available right now.'
+const NO_CUSTOMERS_CHANNEL = 'This support instance has no customers channel yet; add one in Support settings.'
 const passParam = (url: URL) => url.searchParams.get('pass')
 const LANG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/
 
@@ -126,10 +129,19 @@ async function lookOf(d: VisitorDeps, site: Site): Promise<Site> {
 }
 
 export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): PublicSurface {
-  async function siteOf(url: URL): Promise<Site | null> {
+  /**
+   * The site a request names; a pass with no site goes to the one `instances` site (an instance's widget
+   * carries no site id). A Response when there is none: a request with neither site nor pass is refused.
+   */
+  async function siteOf(url: URL): Promise<Site | Response> {
     const id = siteParam(url)
-    if (!id || id.length > 100) return null
-    return (await deps()).store.site(id)
+    if (id) {
+      const site = id.length > 100 ? null : await (await deps()).store.site(id)
+      return site ?? fail(404, 'No such site.')
+    }
+    if (!passParam(url)) return fail(404, 'No such site.')
+    const site = (await (await deps()).store.sites()).find((s) => s.kind === 'instances')
+    return site ?? fail(404, NO_CUSTOMERS_CHANNEL)
   }
 
   /** An instances site's pass from `?pass=`, verified; null on a website. A Response when it doesn't verify. */
@@ -143,7 +155,7 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
   /** The site, pass and visitor every API call needs; a Response when one is missing or the visitor is refused. */
   async function visitorCall(event: PublicRequestEvent): Promise<{ d: VisitorDeps; site: Site; token: string; pass: SupportPass | null } | Response> {
     const site = await siteOf(event.url)
-    if (!site) return fail(404, 'No such site.')
+    if (site instanceof Response) return site
     const d = await deps()
     const pass = await passFor(d, site, event.url)
     if (pass instanceof Response) return pass
@@ -167,7 +179,7 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
   /** Who may frame the page and call the API: a website's own origins; an instances site's verified pass's (none without one). */
   async function originsFor(url: URL): Promise<readonly string[]> {
     const site = await siteOf(url)
-    if (!site) return []
+    if (site instanceof Response) return []
     if (site.kind === 'website') return site.allowedOrigins
     const pass = await passFor(await deps(), site, url)
     return pass && !(pass instanceof Response) ? pass.origins : []
@@ -192,7 +204,8 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
         handlers: {
           GET: async ({ url }) => {
             const site = await siteOf(url)
-            if (!site) return new Response('Not Found', { status: 404 })
+            if (site instanceof Response)
+              return new Response(((await site.json()) as { error: string }).error, { status: site.status, headers: { 'content-type': 'text/plain; charset=utf-8' } })
             const d = await deps()
             const pass = await passFor(d, site, url)
             if (pass instanceof Response) return new Response('This chat needs a valid pass from your eigenEnterprise instance.', { status: 403, headers: { 'content-type': 'text/plain; charset=utf-8' } })
@@ -218,7 +231,7 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
         handlers: {
           GET: async ({ url }) => {
             const found = await siteOf(url)
-            if (!found) return fail(404, 'No such site.')
+            if (found instanceof Response) return found
             const d = await deps()
             const pass = await passFor(d, found, url)
             if (pass instanceof Response) return pass
@@ -233,7 +246,7 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
         handlers: {
           POST: async (event) => {
             const site = await siteOf(event.url)
-            if (!site) return fail(404, 'No such site.')
+            if (site instanceof Response) return site
             const body = await readBody(event.request, sessionBody)
             if (body instanceof Response) return body
             const d = await deps()

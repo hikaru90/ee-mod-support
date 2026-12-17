@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { assertOverride, assertSlot } from './duty'
 import {
   assertSiteShape,
+  ONE_INSTANCES_SITE,
   DEFAULT_KNOWLEDGE,
   DEFAULT_RULES,
   FORMER_MEMBER,
@@ -200,6 +201,7 @@ export class InMemorySupportStore implements SupportStore {
   async addSite(s: Site): Promise<Site> {
     assertSiteShape(s)
     if (this.#sites.has(s.id)) throw new Error(`Support site ${s.id} already exists`)
+    if (s.kind === 'instances' && [...this.#sites.values()].some((x) => x.kind === 'instances')) throw new Error(ONE_INSTANCES_SITE)
     this.#sites.set(s.id, structuredClone(s))
     return structuredClone(s)
   }

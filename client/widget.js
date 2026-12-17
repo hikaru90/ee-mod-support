@@ -1,9 +1,9 @@
 /*!
  * eigenEnterprise Support widget loader (plan/phase-support.md §3.1). One line on any website:
  *   <script src="https://<instance>/pub/support/static/widget.js" data-site="site_…" async></script>
- * An eigenEnterprise instance adds the pass Cloud signed for it and the signed-in person
- * (plan/phase-support-channels.md §3):
- *   … data-site="site_…" data-pass="<pass>" data-name="<name>" data-email="<email>" …
+ * An eigenEnterprise instance gives the pass Cloud signed for it and the signed-in person instead, and
+ * no site (the pass goes to the support instance's one customers channel, plan/phase-support-channels.md §3):
+ *   … data-pass="<pass>" data-name="<name>" data-email="<email>" …
  * Draws a launcher in a shadow root (the page's CSS can't reach it) and opens the chat in an iframe
  * served by the instance (the page's JS can't read it). The pass rides in the frame's and the look's
  * URL (the server checks it to know who may frame the chat; it is a signed statement, not a secret);
@@ -14,14 +14,17 @@
   'use strict'
   var script = document.currentScript
   if (!script) throw new Error('support widget: load it with a plain <script src> tag (document.currentScript is missing)')
-  var site = script.getAttribute('data-site')
-  if (!site) throw new Error('support widget: the script tag needs data-site="site_…"')
+  var site = script.getAttribute('data-site') || null
   var pass = script.getAttribute('data-pass') || null
+  if (!site && !pass) throw new Error('support widget: the script tag needs data-site="site_…" (or, from an eigenEnterprise instance, data-pass)')
   var name = script.getAttribute('data-name') || null
   var email = script.getAttribute('data-email') || null
   var instance = new URL(script.src).origin
   var base = instance + '/pub/support'
-  var qs = '?site=' + encodeURIComponent(site) + (pass ? '&pass=' + encodeURIComponent(pass) : '')
+  var params = []
+  if (site) params.push('site=' + encodeURIComponent(site))
+  if (pass) params.push('pass=' + encodeURIComponent(pass))
+  var qs = '?' + params.join('&')
   if (window.__eeSupportWidget) return
   window.__eeSupportWidget = true
 
@@ -105,7 +108,7 @@
 
   fetch(base + '/api/look' + qs, { credentials: 'omit' })
     .then(function (res) {
-      if (!res.ok) throw new Error('support widget: site ' + site + ' answered ' + res.status + ' (is this page’s origin in the site’s allowed origins, or is the pass missing or expired?)')
+      if (!res.ok) throw new Error('support widget: ' + (site ? 'site ' + site : 'the customers channel') + ' answered ' + res.status + ' (is this page’s origin in the site’s allowed origins, or is the pass missing or expired?)')
       return res.json()
     })
     .then(function (look) {

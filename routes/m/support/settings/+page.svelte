@@ -68,6 +68,9 @@
   const widgetLine = (siteId: string) => `<script src="${origin}/pub/support/static/widget.js" data-site="${siteId}" async></` + 'script>'
   // The kind of the site being added: a website (origins) or the eigenEnterprise-customers channel (pass issuer).
   let newKind = $state<'website' | 'instances'>('website')
+  // At most one eigenEnterprise-customers channel (support.site_create refuses a second); its issuer starts as Cloud's address.
+  const hasInstances = $derived(data.sites.some((s) => s.kind === 'instances'))
+  const CLOUD_ISSUER = 'https://cloud.eigenenterprise.app'
 </script>
 
 <svelte:head><title>{docTitle(m.support_settings_title())}</title></svelte:head>
@@ -246,7 +249,6 @@
           <p class="text-xs font-medium text-muted-foreground">{s.kind === 'instances' ? m.support_kind_instances() : m.support_kind_website()}</p>
           {#if s.kind === 'instances'}
             <p class="text-xs text-muted-foreground">{m.support_instances_explained({ issuer: s.passIssuer ?? '' })}</p>
-            <div class="flex items-center gap-2"><span class="text-xs">{m.support_site_id()}</span><code class="text-xs">{s.id}</code><CopyButton value={s.id} label={m.support_site_id()} /></div>
           {:else}
             {#if data.readiness.ready}
               <p class="text-xs text-muted-foreground">{m.support_embed_line()}</p>
@@ -324,7 +326,7 @@
             <Label for="new-kind">{m.support_site_kind()}</Label>
             <select id="new-kind" name="kind" bind:value={newKind} class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" data-testid="support-new-kind">
               <option value="website">{m.support_kind_website()}</option>
-              <option value="instances">{m.support_kind_instances()}</option>
+              {#if !hasInstances}<option value="instances">{m.support_kind_instances()}</option>{/if}
             </select>
             <p class="text-xs text-muted-foreground">{newKind === 'instances' ? m.support_kind_instances_help() : m.support_kind_website_help()}</p>
           </div>
@@ -332,7 +334,7 @@
           {#if newKind === 'instances'}
             <div class="space-y-1">
               <Label for="new-issuer">{m.support_site_issuer()}</Label>
-              <Input id="new-issuer" name="passIssuer" type="url" required placeholder="https://cloud.eigenenterprise.app" />
+              <Input id="new-issuer" name="passIssuer" type="url" required value={CLOUD_ISSUER} />
               <p class="text-xs text-muted-foreground">{m.support_site_issuer_help()}</p>
             </div>
           {:else}

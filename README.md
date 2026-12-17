@@ -27,12 +27,22 @@ and the public chat page + endpoints under `/pub/support/…` (`public/`, coreAp
 - **`instances`** — every hosted eigenEnterprise instance as **one** channel ("eigenEnterprise
   customers"). The site stores `passIssuer`, the https origin of the Cloud it trusts
   (`https://cloud.eigenenterprise.app`), and no origins. Each instance's core loads the same widget with
-  the pass Cloud gave its box, and the signed-in person:
+  the pass Cloud gave its box, and the signed-in person — and no site id:
 
   ```html
-  <script src="https://one.eigenenterprise.app/pub/support/static/widget.js" data-site="site_…"
+  <script src="https://one.eigenenterprise.app/pub/support/static/widget.js"
           data-pass="<pass>" data-name="<name>" data-email="<email>" async></script>
   ```
+
+  There is at most one `instances` site (`support.site_create` refuses a second; the stores and the
+  partial unique index `site_one_instances` hold it too), so a request with a pass and no `?site=` goes
+  to it; with none, the chat answers "This support instance has no customers channel yet; add one in
+  Support settings." A request with neither site nor pass is refused (404).
+
+  Setup: (1) on the support instance, Support settings → add a site of kind "eigenEnterprise customers"
+  (the issuer is pre-filled with `https://cloud.eigenenterprise.app`); (2) on Cloud, set
+  `SUPPORT_INSTANCE_URL` to the support instance's https origin. That is all: Cloud makes and keeps its
+  own signing key, nobody copies a key or a site id anywhere.
 
 ### The pass (`public/pass.ts`)
 

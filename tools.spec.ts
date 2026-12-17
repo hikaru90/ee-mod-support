@@ -239,6 +239,12 @@ describe('sites', () => {
     await refused(run('support.site_update', ADA, { siteId: web.site.id, passIssuer: 'https://cloud.k.de' }), 'invalid_input', /no pass issuer/)
   })
 
+  it('create an instances site: at most one (a pass with no site id goes to it)', async () => {
+    await run('support.site_create', ADA, { name: 'eigenEnterprise customers', kind: 'instances', passIssuer: 'https://cloud.eigenenterprise.app' })
+    await refused(run('support.site_create', ADA, { name: 'Again', kind: 'instances', passIssuer: 'https://cloud.k.de' }), 'invalid_input', /only one/)
+    expect((await run('support.site_create', ADA, { name: 'Shop', allowedOrigins: [] })).site.kind).toBe('website')
+  })
+
   it('the agent reaches every site tool like a person (no UI-only actions)', async () => {
     expect((await run('support.site_create', AGENT, { name: 'Docs', allowedOrigins: [] })).site.kind).toBe('website')
   })

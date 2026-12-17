@@ -243,6 +243,9 @@ export type Site = {
   createdAt: Date
 }
 
+/** At most one `instances` site: a pass without a site id goes to it (both stores refuse a second; index site_one_instances). */
+export const ONE_INSTANCES_SITE = 'There is already an eigenEnterprise-customers channel; there can be only one.'
+
 /** A site's kind decides its fields (both stores check it on every write; the table has the same CHECK). */
 export function assertSiteShape(s: Pick<Site, 'id' | 'kind' | 'allowedOrigins' | 'passIssuer'>): void {
   if (s.kind === 'website' && s.passIssuer !== null) throw new Error(`Support site ${s.id} is a website: it has no pass issuer`)

@@ -75,6 +75,16 @@ export function describeSupportStore(name: string, fresh: () => Promise<SupportS
       expect(await s.site('s-w')).toBeNull()
     })
 
+    it('sites: at most one instances site; websites as many as wanted', async () => {
+      const s = await fresh()
+      await s.addSite(instancesSite('s-i'))
+      await expect(s.addSite(instancesSite('s-j'))).rejects.toThrow(/only one/)
+      expect(await s.site('s-j')).toBeNull()
+      await s.addSite(site('s-a'))
+      await s.addSite(site('s-b'))
+      expect((await s.sites()).map((x) => x.id)).toEqual(['s-a', 's-b', 's-i'])
+    })
+
     it('conversations: filtered by state, tier, area and mood, newest message first, limited', async () => {
       const s = await fresh()
       await s.addSite(site('s'))

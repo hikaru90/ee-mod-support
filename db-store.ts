@@ -2,6 +2,7 @@ import type postgres from 'postgres'
 import { assertOverride, assertSlot } from './duty'
 import {
   assertSiteShape,
+  ONE_INSTANCES_SITE,
   DEFAULT_KNOWLEDGE,
   DEFAULT_RULES,
   FORMER_MEMBER,
@@ -367,6 +368,8 @@ export class PgSupportStore implements SupportStore {
     const s = this.sql
     assertSiteShape(x)
     if (await this.site(x.id)) throw new Error(`Support site ${x.id} already exists`)
+    // The partial unique index site_one_instances (0006) holds it against a race too.
+    if (x.kind === 'instances' && (await s`SELECT 1 FROM site WHERE kind = 'instances'`).length) throw new Error(ONE_INSTANCES_SITE)
     const [r] = await s<SiteRow[]>`
       INSERT INTO site (id, name, kind, allowed_origins, pass_issuer, style, created_at)
       VALUES (${x.id}, ${x.name}, ${x.kind}, ${x.allowedOrigins}::text[], ${x.passIssuer}, ${s.json(x.style as unknown as postgres.JSONValue)}, ${x.createdAt})

@@ -49,9 +49,11 @@ beforeEach(async () => {
   }))
 })
 
-async function call(method: string, pattern: string, opts: { body?: unknown; token?: string | null; site?: string; pass?: string; signal?: AbortSignal } = {}) {
+async function call(method: string, pattern: string, opts: { body?: unknown; token?: string | null; site?: string | null; pass?: string; signal?: AbortSignal } = {}) {
   const route = surface.routes.find((r) => r.pattern === pattern)!
-  const url = new URL(`https://os.k.de/pub/support${pattern}?site=${opts.site ?? 'site_1'}`)
+  // site null: no ?site= at all (an instance's widget sends only its pass).
+  const url = new URL(`https://os.k.de/pub/support${pattern}`)
+  if (opts.site !== null) url.searchParams.set('site', opts.site ?? 'site_1')
   if (opts.pass !== undefined) url.searchParams.set('pass', opts.pass)
   const headers: Record<string, string> = { 'content-type': 'application/json' }
   const token = opts.token === undefined ? TOKEN : opts.token
@@ -122,6 +124,40 @@ describe('support public surface', () => {
       expect((await call('GET', '/chat', { site: 'site_i', pass })).status).toBe(403)
     }
     expect(await store.conversations({ limit: 10 })).toEqual([])
+  })
+
+  it('a pass with no site goes to the one instances site; neither site nor pass is refused', async () => {
+    const look = await call('GET', '/api/look', { site: null, pass: proPass() })
+    expect(look.status).toBe(200)
+    const res = await call('POST', '/api/messages', { site: null, pass: proPass(), body: { text: 'Hi', person: ANNA_AT_ACME } })
+    expect(res.status).toBe(201)
+    expect((await store.conversations({ limit: 1 }))[0]).toMatchObject({ siteId: 'site_i', tier: 'pro', company: 'co_1' })
+    expect((await call('GET', '/chat', { site: null, pass: proPass() })).status).toBe(200)
+    const url = new URL('https://os.k.de/pub/support/chat')
+    url.searchParams.set('pass', proPass())
+    expect(await surface.allowedOrigins({ url, params: {}, route: '/chat', request: new Request(url) })).toEqual(['https://acme.eigenenterprise.app'])
+    // Still verified: a forged pass with no site is refused like one with the site.
+    expect((await call('GET', '/api/look', { site: null, pass: signPass(passPayload(), passKeyPair('k1').privateKey) })).status).toBe(403)
+    const none = await call('GET', '/api/look', { site: null })
+    expect(none.status).toBe(404)
+    expect((await none.json()).error).toBe('No such site.')
+  })
+
+  it('a pass with no site, and no instances site yet: a clear refusal', async () => {
+    store = new InMemorySupportStore()
+    await store.addSite(site('site_1'))
+    for (const [method, pattern, body] of [
+      ['POST', '/api/session', {}],
+      ['POST', '/api/messages', { text: 'Hi' }],
+      ['GET', '/api/look', undefined],
+    ] as const) {
+      const res = await call(method, pattern, { site: null, pass: proPass(), body })
+      expect(res.status, pattern).toBe(404)
+      expect((await res.json()).error).toBe('This support instance has no customers channel yet; add one in Support settings.')
+    }
+    const page = await call('GET', '/chat', { site: null, pass: proPass() })
+    expect(page.status).toBe(404)
+    expect(await page.text()).toMatch(/no customers channel yet/)
   })
 
   it('an instances chat with a pro pass is pro, keeps the company and the person as the instance states them', async () => {
