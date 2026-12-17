@@ -154,6 +154,7 @@ export function describeSupportStore(name: string, fresh: () => Promise<SupportS
     })
 
     it('a visitor message is marked failed with its reason (the AI was not ready); a new message is not failed', async () => {
+      const s = await fresh()
       await s.addSite(site('s'))
       const c = await s.addConversation(conversation('s'))
       const m = await s.addMessage({ conversationId: c.id, author: 'visitor', personId: null, text: 'Hi', sources: [], decisionIds: [], answers: {}, at: AT })

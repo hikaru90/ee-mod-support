@@ -616,7 +616,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       name: 'support.site_create',
       module: SUPPORT_MODULE_ID,
       summary:
-        'Add a site for the support chat. kind website (default): a name and the origins it may be embedded on (https://example.com); every chat there is an anonymous visitor (AI only). kind instances: a name and passIssuer, the https origin of the eigenEnterprise Cloud whose signed passes say which company and plan a chat is from (no origins); at most one, and an instance's widget reaches it with its pass alone (no site id). Returns the site with its public id. No secret.',
+        'Add a site for the support chat. kind website (default): a name and the origins it may be embedded on (https://example.com); every chat there is an anonymous visitor (AI only). kind instances: a name and passIssuer, the https origin of the eigenEnterprise Cloud whose signed passes say which company and plan a chat is from (no origins); at most one, and an instance’s widget reaches it with its pass alone (no site id). Returns the site with its public id. No secret.',
       auditClass: 'mutate',
       approvalRisk: 'internal',
       activity: (input) => `Added the support site ${(input as { name?: string }).name ?? ''}`.trim(),
