@@ -8,19 +8,48 @@ core only through the vendored SDK (`vendor/eigen-sdk/`) and ships as a signed b
 ## What is here
 
 The team's side: the Support desk (`/m/support`: chats, take over, reply, hand back, close, knowledge
-gaps), settings (`/m/support/settings`: duty, rules, websites with allowed origins and secret, look,
-knowledge sources), every action as a `support.*` registry tool, the module's tables, the duty and
+gaps; filter by channel), settings (`/m/support/settings`: duty, rules, sites — websites with allowed
+origins, or the eigenEnterprise-customers channel with its pass issuer — look, knowledge sources), every action as a `support.*` registry tool, the module's tables, the duty and
 escalation rules, and the Jev decision kinds.
 
 The visitor side: the widget loader (`client/widget.js`, served at `/pub/support/static/widget.js`)
-and the public chat page + endpoints under `/pub/support/…` (`public/`, coreApi 1.2). On a site:
+and the public chat page + endpoints under `/pub/support/…` (`public/`, coreApi 1.2). A site has a
+**kind** (plan: the core's `plan/phase-support-channels.md`):
 
-```html
-<script src="https://<instance>/pub/support/static/widget.js" data-site="site_…" data-identity="<signed token, optional>" async></script>
-```
+- **`website`** — a company's own website. Put one line on it:
 
-`data-identity` is `<base64url(JSON {userId, email, name, tier: "user"|"pro", exp})>.<base64url(HMAC-SHA256(site secret, first part))>`
-(`public/identity.ts` `signIdentity`); anything that doesn't verify is the anonymous `visitor` tier.
+  ```html
+  <script src="https://<instance>/pub/support/static/widget.js" data-site="site_…" async></script>
+  ```
+
+  The chat opens only inside the site's allowed origins. Every chat is the anonymous `visitor` tier (AI
+  only), protected by the origins and the rate limits. No secret, no signed identity.
+- **`instances`** — every hosted eigenEnterprise instance as **one** channel ("eigenEnterprise
+  customers"). The site stores `passIssuer`, the https origin of the Cloud it trusts
+  (`https://cloud.eigenenterprise.app`), and no origins. Each instance's core loads the same widget with
+  the pass Cloud gave its box, and the signed-in person:
+
+  ```html
+  <script src="https://one.eigenenterprise.app/pub/support/static/widget.js" data-site="site_…"
+          data-pass="<pass>" data-name="<name>" data-email="<email>" async></script>
+  ```
+
+### The pass (`public/pass.ts`)
+
+`<base64url(payload JSON)>.<base64url(Ed25519 signature over the first part's ASCII bytes)>`, payload
+exactly `{ v: 1, kind: "ee-support-pass", kid, company, companyName, box, plan: "pro"|"free", origins, iat, exp }`.
+Cloud holds the only private key; the module verifies with the public keys from
+`<passIssuer>/api/support/pass-keys` (`{ keys: [{ kid, publicKey: <SPKI DER base64> }] }`), cached an hour,
+refetched on an unknown kid at most once a minute; a fetch that fails throws (the chat is refused loudly,
+never let in). On an `instances` site every request needs a valid pass (signature with a published kid,
+`kind`, `v`, `exp` in the future), else 403 — there is no anonymous chat there. Tier: `pro` → `pro` (AI +
+"Talk to a person"), `free` → `user` (AI only). The conversation keeps `company`, `companyName`, `plan`,
+`box`, and the person's name/email as the instance stated them (unsigned: the pass proves the company,
+not the person). The desk shows company and plan and filters by channel (`siteIds`).
+
+The chat page believes `postMessage` only from its direct parent on an allowed origin: a website's
+origins, or the verified pass's `origins`; on an instances site it takes the pass, name and email only
+that way and starts only with them.
 
 The answering pipeline (`pipeline/`): one fixed run per visitor message (Jev understands → search
 over the allowlisted knowledge → Jev answerable → the LLM writes → Jev answer_safe → escalation rules),
@@ -57,8 +86,8 @@ knowledge index refresh, on the module's tick.
 - **Consent before a contact** (plan §2.4): when the bot asks for an email it notes `emailAskedAt` and the
   chat page shows the email form with a consent line (en + de). An email given there (`/api/email`
   requires `consent: true`), or typed into the chat after the ask, sets `consentAt`. A contact is made
-  only with `consentAt` and only when the bot had asked (sales interest or an escalation); a signed
-  identity's email alone is no consent.
+  only with `consentAt` and only when the bot had asked (sales interest or an escalation); an email the
+  instance stated alone is no consent.
 - **Abuse** (plan §4.3): after a `spam/abuse` answer the visitor's hashed session is stored in
   `blocked_visitor` for 24 h; every public API endpoint answers it 403 "This chat is not available right
   now." (the chat page shows the same in the visitor's language).
@@ -76,6 +105,29 @@ knowledge index refresh, on the module's tick.
 - Migration `0003_finish` (add-only): `conversation.email_asked_at`, `conversation.consent_at`,
   `rules.reply_from`, table `blocked_visitor`.
 
+## Channels, 0.2.0 (2026-12-17)
+
+- **Removed (announced): the per-site identity-signing secret** — the secret shown on "Add website",
+  `support.site_secret_reveal`, `support.site_secret_rotate`, the Reveal / New secret buttons,
+  `data-identity`, `signIdentity`/`verifyIdentity`. Nobody had a place to put the secret. A website chat
+  is now always `visitor`; paying eigenEnterprise customers are recognised by the Cloud pass instead.
+  Migration `0004_channels` (add-only) drops NOT NULL on `site.secret_sealed` / `secret_rotated_at` and
+  sets both NULL on every row (the stored secrets are erased); the columns go one release later in an
+  `-- ee:contract` file. It also adds `site.kind` (default `website`), `site.pass_issuer` (set exactly for
+  `instances`), and `conversation.company`, `company_name`, `plan`, `box`. `identity` keeps
+  `{ name, email }` (no `userId` any more).
+- **Framing an instances chat — decision:** the plan said `frame-ancestors https:` (the pass is the gate).
+  The SDK host takes exact origins only (`checkOrigins`: `scheme://host[:port]`, an empty list refuses),
+  so `https:` can't be expressed. Instead the widget puts the pass in the chat frame's and `/api/look`'s
+  query (`?pass=`; a signed statement, not a secret; the page sends `no-referrer`), the module's
+  `allowedOrigins` verifies it and answers with the pass's `origins`: `frame-ancestors` and CORS are
+  exactly the instance's own addresses — tighter than `https:`. The chat page itself still takes the pass
+  it uses only by `postMessage` from such a parent, and every API call carries that pass again.
+- **Outbound HTTP:** an official module runs in the core's process, so the key fetch is Node's own
+  `fetch` (as search-console reaches Google), with a 10 s timeout. No manifest declaration exists or is
+  needed for official modules (`permissions.network` is the company-module `module.yaml` egress proxy).
+- Not yet: the AI readiness check (comes with a core SDK change).
+
 ## Layout
 
 | Path | What |
@@ -90,7 +142,7 @@ knowledge index refresh, on the module's tick.
 | `pipeline/` | the answering pipeline: `run.ts` (one message), `knowledge.ts` (allowlist index + search), `escalate.ts`, `chores.ts` (tick), `text.ts` (prompt, guardrails, visitor notices en+de), `store.ts`, `live.ts` (SDK wiring) |
 | `migrations/` | the module's own schema |
 | `routes/`, `page-server.ts`, `messages.ts` | the pages (clients of the tools) and their copy (en, de) |
-| `public/`, `client/widget.js`, `feed.ts` | the visitor surface (chat page, endpoints, signed identity, visitor token), the loader, live updates |
+| `public/`, `client/widget.js`, `feed.ts` | the visitor surface (chat page, endpoints, the Cloud pass check, visitor token), the loader, live updates |
 | `published/shell.ts` | route, icon, blurb and events for the core's shell |
 | `vendor/eigen-sdk/` | the SDK, copied from the core (`.sdk-commit`) |
 

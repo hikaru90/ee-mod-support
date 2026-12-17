@@ -9,7 +9,7 @@ import { SUPPORT_MODULE_ID, SUPPORT_TOOL_NAMES } from './types'
 export const supportManifest: OfficialModuleManifestFull = {
   id: SUPPORT_MODULE_ID,
   name: 'Support',
-  version: '0.1.0',
+  version: '0.2.0',
   description: 'A chat on your website, answered by AI from what you publish, handed to the person on duty when a paying customer needs one.',
   tools: [...SUPPORT_TOOL_NAMES],
   permissions: { roles: ['admin', 'member'] },
