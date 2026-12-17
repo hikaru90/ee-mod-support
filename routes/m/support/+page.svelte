@@ -161,6 +161,9 @@
             <li class="rounded-lg px-3 py-2 text-sm {msg.author === 'visitor' ? 'bg-muted' : 'border border-border'}">
               <p class="text-xs text-muted-foreground">{author(msg, opened.people)} · {when(msg.at)}</p>
               <p class="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{msg.text}</p>
+              {#if msg.failedAt}
+                <p class="mt-1 text-xs text-destructive" data-testid="support-message-failed">{m.support_message_failed()} {msg.failure}</p>
+              {/if}
               {#if msg.sources.length}
                 <p class="mt-2 text-xs text-muted-foreground">
                   {m.support_sources()}:

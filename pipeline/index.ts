@@ -4,7 +4,7 @@
  * after it stored the visitor's message.
  */
 import { pipelineDeps } from './live'
-import { contactOnConsent, runVisitorMessage } from './run'
+import { answerOrUnavailable, contactOnConsent } from './run'
 
 export type VisitorMessageInput = {
   conversationId: string
@@ -17,13 +17,14 @@ export type OnVisitorMessage = (input: VisitorMessageInput) => Promise<void>
 
 /**
  * Queues the message (so the tick re-runs it after a crash), runs it, and marks it done. A failure
- * leaves it queued and throws; the re-run reads every finished step and repeats nothing.
+ * leaves it queued and throws; the re-run reads every finished step and repeats nothing. When the
+ * company's AI is not ready the message is failed, not retried (run.ts answerOrUnavailable).
  */
 const onVisitorMessage: OnVisitorMessage = async (input) => {
   const d = await pipelineDeps()
   await d.pipeline.queue({ ...input, queuedAt: d.now() })
   await d.pipeline.attempt(input.messageId)
-  await runVisitorMessage(d, input)
+  await answerOrUnavailable(d, input)
   await d.pipeline.done(input.messageId)
 }
 

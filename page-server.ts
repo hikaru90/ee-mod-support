@@ -81,7 +81,12 @@ export type MessageView = {
   sources: Array<{ kind: string; ref: string; title: string; url: string | null }>
   answers: Record<string, string>
   at: string
+  /** Set when the pipeline could not answer it because the company's AI is not ready (with the reason). */
+  failedAt: string | null
+  failure: string | null
 }
+/** support.ai_readiness: whether the company's AI can run the chat, and why not. */
+export type ReadinessView = { ready: boolean; problems: Array<{ slot: string; message: string }> }
 export type GapView = { id: string; conversationId: string; question: string; area: string | null; foundAt: string; answeredAt: string | null }
 export type StyleView = {
   accentColor: string | null

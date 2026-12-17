@@ -13,6 +13,9 @@
 
 export const SUPPORT_MODULE_ID = 'support'
 
+/** The company AI slots Support needs (plan/phase-support-channels.md §9): Jev decides, the LLM writes, the knowledge is embedded. */
+export const SUPPORT_AI_SLOTS = ['decision', 'chat', 'embedding'] as const
+
 export const SUPPORT_TOOL_NAMES = [
   'support.conversations_list',
   'support.conversation_get',
@@ -38,6 +41,7 @@ export const SUPPORT_TOOL_NAMES = [
   'support.reply_by_email',
   'support.booking_pages',
   'support.reply_senders',
+  'support.ai_readiness',
 ] as const
 export type SupportToolName = (typeof SUPPORT_TOOL_NAMES)[number]
 
@@ -130,7 +134,16 @@ export type Message = {
   /** Jev's answers about this message, by kind id (for the desk; the decision log is the record). */
   answers: Record<string, string>
   at: Date
+  /**
+   * A visitor message the pipeline could not answer because the company's AI is not ready (a slot does
+   * not resolve, plan/phase-support-channels.md §9): when, and the core's sentences why. Null otherwise.
+   */
+  failedAt: Date | null
+  failure: string | null
 }
+
+/** What a new message is stored with: it has not failed yet. */
+export type NewMessage = Omit<Message, 'id' | 'failedAt' | 'failure'>
 
 // ── Knowledge gaps (plan §3.3) ─────────────────────────────────────────────────────────────────
 
@@ -265,7 +278,9 @@ export type SupportStore = {
   openConversationOf(siteId: string, visitorSession: string): Promise<Conversation | null>
   /** Inserts a conversation (the visitor surface does; specs seed with it). */
   addConversation(c: Omit<Conversation, 'id'>): Promise<Conversation>
-  addMessage(m: Omit<Message, 'id'>): Promise<Message>
+  addMessage(m: NewMessage): Promise<Message>
+  /** Marks a visitor message failed (the AI is not ready): the desk shows it with the reason. */
+  markMessageFailed(messageId: string, failure: string, at: Date): Promise<void>
   /** Changes state/holder/escalatedAt/closedAt and the latest classification fields. */
   updateConversation(
     id: string,

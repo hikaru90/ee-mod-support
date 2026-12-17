@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import type { DecisionKindSpec, ModuleDecisionResult } from 'eigen-sdk/official'
+import type { DecisionKindSpec, ModuleDecisionResult, ModuleNoticeInput } from 'eigen-sdk/official'
+import { memoryAiReadiness } from 'eigen-sdk/official/test-kernel'
 import type { VisitorEvent } from '../feed'
 import { InMemorySupportStore } from '../memory-store'
 import { conversation, site } from '../store-contract'
@@ -9,7 +10,7 @@ import type { PipelineDeps } from './deps'
 import { fileDeskAnswer } from './desk-answers'
 import { checkPickups } from './escalate'
 import { passagesOf, refreshKnowledge } from './knowledge'
-import { emailIn, runVisitorMessage } from './run'
+import { answerOrUnavailable, emailIn, runVisitorMessage } from './run'
 import { MemoryPipelineStore } from './store'
 import { citedPassages, GUARDRAILS, primaryLanguage, withoutMarkers, writingPrompt } from './text'
 
@@ -35,6 +36,7 @@ let pushed: Array<{ to: string; title: string }>
 let contacts: Array<{ name: string; email: string }>
 let away: Set<string>
 let now: Date
+let notices: ModuleNoticeInput[]
 let d: PipelineDeps
 
 beforeEach(async () => {
@@ -51,6 +53,7 @@ beforeEach(async () => {
   contacts = []
   away = new Set()
   now = NOW
+  notices = []
   d = {
     now: () => now,
     store,
@@ -78,6 +81,8 @@ beforeEach(async () => {
       wiki: async () => [],
     },
     deskUrl: (id) => `/m/support?conversation=${id}`,
+    aiReadiness: () => memoryAiReadiness().check(['decision', 'chat', 'embedding']),
+    notifyAdmins: async (n) => void notices.push(n),
   }
   await store.addSite(site('s1'))
   await store.setRules({ ...(await store.rules()), areas: ['billing', 'product'], docsUrl: 'https://k.de/docs', bookingPageId: 'bp1' })
@@ -307,6 +312,88 @@ describe('escalation (pro only)', () => {
     expect((await store.conversation(c.id))?.state).toBe('waiting')
     const [text] = await botTexts(c)
     expect(text).toMatch(/^Nobody from our team is available right now\. A person replies by email by Monday/)
+  })
+})
+
+describe('the company’s AI is not ready (plan/phase-support-channels.md §9)', () => {
+  /** The gateway's error when a slot does not resolve (the SDK matches it by name in the cause chain). */
+  const notConfigured = () => Object.assign(new Error('No decision model is configured'), { name: 'LlmNotConfiguredError' })
+  const broken = { decision: 'Your AI provider has no decision model.' }
+
+  it('a slot that does not resolve: the message fails for the desk, the visitor reads the honest line, every admin is told, no model answers', async () => {
+    d.aiReadiness = () => memoryAiReadiness(broken).check(['decision', 'chat', 'embedding'])
+    d.decide = async () => {
+      throw notConfigured()
+    }
+    let wrote = 0
+    d.write = async () => {
+      wrote++
+      return { text: 'x', costUsd: 0 }
+    }
+    const { c, m } = await chat()
+    expect(await answerOrUnavailable(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })).toBe('ai_unavailable')
+
+    const visitorMsg = (await store.messages(c.id)).find((x) => x.id === m.id)!
+    expect(visitorMsg.failedAt).toEqual(NOW)
+    expect(visitorMsg.failure).toBe('decision: Your AI provider has no decision model.')
+    expect(await botTexts(c)).toEqual(['The chat is unavailable right now. Please try again later.'])
+    expect(published.filter((p) => p.e.type === 'message').map((p) => (p.e as { text: string }).text)).toEqual(['The chat is unavailable right now. Please try again later.'])
+    expect(wrote).toBe(0)
+    expect(notices).toEqual([expect.objectContaining({ key: 'ai-unavailable:2026-12-14', href: '/m/support/settings', detail: expect.stringContaining('Your AI provider has no decision model.') })])
+  })
+
+  it('in German the visitor reads the German line', async () => {
+    d.aiReadiness = () => memoryAiReadiness(broken).check(['decision', 'chat', 'embedding'])
+    d.decide = async () => {
+      throw notConfigured()
+    }
+    const { c, m } = await chat({ language: 'de-DE' })
+    await answerOrUnavailable(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
+    expect(await botTexts(c)).toEqual(['Der Chat ist gerade nicht verfügbar. Bitte versuch es später noch einmal.'])
+  })
+
+  it('a re-run of the same message repeats nothing (one failure mark, one line, one notice)', async () => {
+    d.aiReadiness = () => memoryAiReadiness(broken).check(['decision', 'chat', 'embedding'])
+    d.decide = async () => {
+      throw notConfigured()
+    }
+    const { c, m } = await chat()
+    await answerOrUnavailable(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
+    await answerOrUnavailable(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
+    expect(await botTexts(c)).toHaveLength(1)
+    expect(notices).toHaveLength(1)
+  })
+
+  it('the gateway says not configured while the check still passes: failed all the same, with the gateway’s reason', async () => {
+    d.decide = async () => {
+      throw notConfigured()
+    }
+    const { c, m } = await chat()
+    expect(await answerOrUnavailable(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })).toBe('ai_unavailable')
+    expect((await store.messages(c.id)).find((x) => x.id === m.id)!.failure).toBe('No decision model is configured')
+  })
+
+  it('any other failure while the AI is ready throws as before (the tick re-runs it) and marks nothing', async () => {
+    d.decide = async () => {
+      throw new Error('database gone')
+    }
+    const { c, m } = await chat()
+    await expect(answerOrUnavailable(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })).rejects.toThrow('database gone')
+    expect((await store.messages(c.id)).find((x) => x.id === m.id)!.failedAt).toBeNull()
+    expect(await botTexts(c)).toEqual([])
+    expect(notices).toEqual([])
+  })
+
+  it('the tick’s re-run fails the message the same way and takes it off the queue', async () => {
+    d.aiReadiness = () => memoryAiReadiness(broken).check(['decision', 'chat', 'embedding'])
+    d.decide = async () => {
+      throw notConfigured()
+    }
+    const { c, m } = await chat()
+    await pipeline.queue({ messageId: m.id, conversationId: c.id, talkToPerson: false, queuedAt: new Date(NOW.getTime() - 10 * 60_000) })
+    expect(await rerunPending(d)).toBe(1)
+    expect(pipeline.pendingRows.size).toBe(0)
+    expect((await store.messages(c.id)).find((x) => x.id === m.id)!.failedAt).toEqual(NOW)
   })
 })
 

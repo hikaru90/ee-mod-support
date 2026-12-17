@@ -87,6 +87,19 @@
   </PageHeader>
 
   <div class="mt-6 max-w-3xl space-y-6">
+    <!-- AI readiness (plan/phase-support-channels.md §9): Support runs only when the decision, chat and embedding models resolve. -->
+    {#if !data.readiness.ready}
+      <section class="space-y-2 rounded-2xl border border-destructive/40 bg-card p-5" role="alert" data-testid="support-ai-not-ready">
+        <h2 class="text-base font-medium">{m.support_ai_not_ready_title()}</h2>
+        <ul class="list-disc space-y-1 pl-5 text-sm">
+          {#each data.readiness.problems as p (p.slot)}<li data-slot={p.slot}><span class="font-medium">{m.support_ai_slot({ slot: p.slot })}</span> {p.message}</li>{/each}
+        </ul>
+        <p class="text-sm text-muted-foreground">{m.support_ai_not_ready_fix()} <a class="underline underline-offset-2" href={resolve('/settings/llm')}>{m.support_ai_settings_link()}</a></p>
+      </section>
+    {:else}
+      <p class="text-sm text-muted-foreground" data-testid="support-ai-ready">{m.support_ai_ready()}</p>
+    {/if}
+
     {#if failure}
       <ErrorNotice class="text-xs" error={failure.error} agent={failure.agent ?? null} attempted={ATTEMPTED[failure.action as keyof typeof ATTEMPTED]()} />
     {/if}
@@ -235,8 +248,12 @@
             <p class="text-xs text-muted-foreground">{m.support_instances_explained({ issuer: s.passIssuer ?? '' })}</p>
             <div class="flex items-center gap-2"><span class="text-xs">{m.support_site_id()}</span><code class="text-xs">{s.id}</code><CopyButton value={s.id} label={m.support_site_id()} /></div>
           {:else}
-            <p class="text-xs text-muted-foreground">{m.support_embed_line()}</p>
-            <div class="flex items-center gap-2"><code class="text-xs [overflow-wrap:anywhere]">{widgetLine(s.id)}</code><CopyButton value={widgetLine(s.id)} label={m.support_embed_line()} /></div>
+            {#if data.readiness.ready}
+              <p class="text-xs text-muted-foreground">{m.support_embed_line()}</p>
+              <div class="flex items-center gap-2"><code class="text-xs [overflow-wrap:anywhere]">{widgetLine(s.id)}</code><CopyButton value={widgetLine(s.id)} label={m.support_embed_line()} /></div>
+            {:else}
+              <p class="text-xs text-muted-foreground" data-testid="support-embed-hidden">{m.support_embed_hidden()}</p>
+            {/if}
           {/if}
           {#if data.admin}
             <form method="post" action="?/siteUpdate" use:enhance class="space-y-2">

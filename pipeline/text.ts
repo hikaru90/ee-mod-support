@@ -1,4 +1,15 @@
 import type { Passage } from './knowledge'
+
+/**
+ * What the visitor reads when the company's AI is not ready (plan/phase-support-channels.md §9): fixed,
+ * en or de (any other language gets the English one; the model that would translate it is what is
+ * down), never written by a model.
+ */
+export function unavailableText(language: string | null): string {
+  return primaryLanguage(language) === 'de'
+    ? 'Der Chat ist gerade nicht verfügbar. Bitte versuch es später noch einmal.'
+    : 'The chat is unavailable right now. Please try again later.'
+}
 import type { PipelineDeps } from './deps'
 
 /**

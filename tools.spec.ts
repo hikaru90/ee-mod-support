@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { toolErrorCode, type ToolContext, type ToolDescriptor } from 'eigen-sdk/official'
-import { bindTestHost } from 'eigen-sdk/official/test-kernel'
+import { bindTestHost, memoryAiReadiness } from 'eigen-sdk/official/test-kernel'
 import { supportManifest } from './manifest'
 import { InMemorySupportStore } from './memory-store'
 import { conversation, instancesSite, site } from './store-contract'
@@ -21,6 +21,7 @@ let tools: Map<string, ToolDescriptor>
 let n: number
 let fed: Array<{ conversationId: string; event: VisitorEvent }>
 let mails: Array<{ by: string; mail: unknown }>
+let aiBroken: Partial<Record<'decision' | 'chat' | 'embedding', string>>
 
 // Refusals are the host's KernelError: the SDK test kernel binds that host (toolRefusal needs it).
 bindTestHost()
@@ -32,6 +33,7 @@ beforeEach(() => {
   n = 0
   fed = []
   mails = []
+  aiBroken = {}
   const feed = createMemoryFeed()
   const deps: SupportDeps = {
     now: () => NOW,
@@ -54,6 +56,7 @@ beforeEach(() => {
     ],
     senders: async () => [{ address: 'help@k.de', displayName: 'K Support', isDefault: false }],
     sendMail: async (ctx, mail) => void mails.push({ by: ctx.principal.id, mail }),
+    aiReadiness: () => memoryAiReadiness(aiBroken).check(['decision', 'chat', 'embedding']),
   }
   tools = new Map(createSupportTools(async () => deps).map((t) => [t.name, t]))
 })
@@ -249,6 +252,35 @@ describe('sites', () => {
     expect(style).toMatchObject({ position: 'bottom-left', accentColor: '#112233', botName: 'Assistant' })
     expect((await run('support.style_get', ANNA, { siteId: s.id })).style).toEqual(style)
     await expect(run('support.style_set', ADA, { siteId: s.id, style: { accentColor: 'red' } })).rejects.toThrow()
+  })
+})
+
+describe('AI readiness (plan/phase-support-channels.md §9)', () => {
+  it('support.ai_readiness: every member reads whether decision, chat and embedding resolve', async () => {
+    expect(await run('support.ai_readiness', ANNA, {})).toEqual({ ready: true, problems: [] })
+    aiBroken = { decision: 'Your AI provider has no decision model.', embedding: 'No embedding model is configured.' }
+    expect(await run('support.ai_readiness', ANNA, {})).toEqual({
+      ready: false,
+      problems: [
+        { slot: 'decision', message: 'Your AI provider has no decision model.' },
+        { slot: 'embedding', message: 'No embedding model is configured.' },
+      ],
+    })
+  })
+
+  it('no site is added while the AI is not ready: refused with every problem and the way to fix it', async () => {
+    aiBroken = { decision: 'Your AI provider has no decision model.' }
+    await refused(run('support.site_create', ADA, { name: 'Shop', allowedOrigins: ['https://k.de'] }), 'not_configured', /decision: Your AI provider has no decision model\..*Settings → AI/)
+    await refused(run('support.site_create', ADA, { name: 'C', kind: 'instances', passIssuer: 'https://cloud.k.de' }), 'not_configured', /no decision model/)
+    expect(await store.sites()).toEqual([])
+  })
+
+  it('a desk message carries its failure (the AI was not ready) to support.conversation_get', async () => {
+    const c = await seeded()
+    const m = await store.addMessage({ conversationId: c.id, author: 'visitor', personId: null, text: 'Hi', sources: [], decisionIds: [], answers: {}, at: NOW })
+    await store.markMessageFailed(m.id, 'decision: no decision model', NOW)
+    const out = await run('support.conversation_get', ANNA, { conversationId: c.id })
+    expect(out.messages[0]).toMatchObject({ failedAt: NOW.toISOString(), failure: 'decision: no decision model' })
   })
 })
 

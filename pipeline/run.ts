@@ -11,12 +11,12 @@ import {
   type YesNo,
 } from '../decision-kinds'
 import { askNeedsPerson, shouldEscalate, type Escalation } from '../escalation'
-import type { ModuleDecisionResult } from 'eigen-sdk/official'
-import { ABUSE_BLOCK_HOURS, type Conversation, type Message, type MessageSource, type Mood } from '../types'
+import { isLlmNotConfigured, type ModuleDecisionResult } from 'eigen-sdk/official'
+import { ABUSE_BLOCK_HOURS, SUPPORT_PAGE, type Conversation, type Message, type MessageSource, type Mood } from '../types'
 import type { PipelineDeps } from './deps'
 import { escalate } from './escalate'
 import { searchKnowledge, type Passage } from './knowledge'
-import { citedPassages, noticeText, withoutMarkers, writingPrompt, type NoticeArgs, type NoticeKey } from './text'
+import { citedPassages, noticeText, unavailableText, withoutMarkers, writingPrompt, type NoticeArgs, type NoticeKey } from './text'
 import type { VisitorMessageInput } from './index'
 
 /**
@@ -95,6 +95,51 @@ export async function runVisitorMessage(d: PipelineDeps, input: VisitorMessageIn
   } finally {
     await d.publish(conv.id, { type: 'typing', on: false })
   }
+}
+
+/**
+ * Runs a visitor message (runVisitorMessage); when it fails because the company's AI is not ready (a
+ * slot does not resolve: the gateway's LlmNotConfiguredError, or the readiness check after the failure
+ * names a problem), the message is AI-unavailable (aiUnavailable) and counts as handled: no other model
+ * answers instead. Any other failure throws as before (the tick re-runs it).
+ */
+export async function answerOrUnavailable(d: PipelineDeps, input: VisitorMessageInput): Promise<'answered' | 'ai_unavailable'> {
+  try {
+    await runVisitorMessage(d, input)
+    return 'answered'
+  } catch (err) {
+    const readiness = await d.aiReadiness()
+    if (readiness.ready && !isLlmNotConfigured(err)) throw err
+    const why = readiness.ready ? (err instanceof Error ? err.message : String(err)) : readiness.problems.map((p) => `${p.slot}: ${p.message}`).join(' ')
+    await aiUnavailable(d, input, why)
+    console.error(`support: the company's AI is not ready; conversation ${input.conversationId} message ${input.messageId} failed (${why})`)
+    return 'ai_unavailable'
+  }
+}
+
+/**
+ * The AI is not ready (plan/phase-support-channels.md §9): the visitor's message is marked failed for the
+ * desk with the reason, the visitor gets the fixed "unavailable" line (en/de), and every admin gets a bell
+ * notice pointing at Support settings (one per admin and day). Each step once per message.
+ */
+export async function aiUnavailable(d: PipelineDeps, input: VisitorMessageInput, why: string): Promise<void> {
+  const conv = await d.store.conversation(input.conversationId)
+  if (!conv) throw new Error(`support: no conversation ${input.conversationId}`)
+  const once: Once = (step, run) => onceFor(d, input.messageId, step, run)
+  await once('unavailable:failed', async () => {
+    await d.store.markMessageFailed(input.messageId, why, d.now())
+    return true
+  })
+  await sendOnce(d, conv, once, 'reply:unavailable', unavailableText(conv.language), [])
+  await once('unavailable:notified', async () => {
+    await d.notifyAdmins({
+      key: `ai-unavailable:${d.now().toISOString().slice(0, 10)}`,
+      title: 'The support chat can’t answer: your AI isn’t ready',
+      detail: `${why} Visitors see “The chat is unavailable right now”. Fix it in Settings → AI; Support settings show what is missing.`,
+      href: `${SUPPORT_PAGE}/settings`,
+    })
+    return true
+  })
 }
 
 async function onceFor<T>(d: PipelineDeps, messageId: string, step: string, run: () => Promise<T>): Promise<T> {

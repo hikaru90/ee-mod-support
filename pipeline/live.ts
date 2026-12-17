@@ -1,11 +1,13 @@
 import { z } from 'zod'
 import {
+  aiReadinessOf,
   backgroundOf,
   companyOf,
   decisionsOf,
   embeddingsOf,
   extractChatContent,
   hubServices,
+  notificationsOf,
   presenceOf,
   type OfficialModuleContext,
   type RegistryCall,
@@ -15,7 +17,7 @@ import { parseColor } from 'eigen-sdk/official/brand-theme'
 import { supportFeed } from '../feed'
 import { boundSupportContext } from '../live'
 import { PgSupportStore } from '../db-store'
-import { SUPPORT_MODULE_ID, SUPPORT_PAGE } from '../types'
+import { SUPPORT_AI_SLOTS, SUPPORT_MODULE_ID, SUPPORT_PAGE } from '../types'
 import type { PipelineDeps, SourceDoc } from './deps'
 import { PgPipelineStore } from './store'
 import { tick } from './chores'
@@ -172,6 +174,12 @@ export async function pipelineDeps(): Promise<PipelineDeps> {
     publish: (conversationId, event) => supportFeed.publish(conversationId, event),
     emit: (type, payload) => ctx.events.emit(type, payload),
     push: (personId, payload) => ctx.push.toPerson(personId, payload),
+    aiReadiness: () => aiReadinessOf(ctx).check([...SUPPORT_AI_SLOTS]),
+    notifyAdmins: async (notice) => {
+      const admins = (await ctx.people.members()).filter((m) => m.roles.includes('admin'))
+      if (!admins.length) throw new Error('support: the company has no admin to tell that its AI is not ready')
+      for (const a of admins) await notificationsOf(ctx).notify(a.id, notice)
+    },
     isAway: async (personId) => (await presenceOf(ctx).tracker()).get(personId).doNotDisturb,
     createContact: async ({ name, email, why }) => {
       await ctx.registry.execute(

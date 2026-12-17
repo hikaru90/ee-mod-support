@@ -5,8 +5,9 @@ import { cachedPassKeys } from './public/pass'
 // The pipeline stream implements the default export (pipeline/index.ts, the agreed interface).
 import onVisitorMessage, { onVisitorConsent } from './pipeline'
 import { randomBytes } from 'node:crypto'
-import type { OfficialModuleContext } from 'eigen-sdk/official'
+import { aiReadinessOf, type OfficialModuleContext } from 'eigen-sdk/official'
 import { PgSupportStore } from './db-store'
+import { SUPPORT_AI_SLOTS } from './types'
 import { supportFeed } from './feed'
 import { fileDeskAnswer } from './pipeline/desk-answers'
 import { brandColors, emailSenders, ownerBookingPages, pipelineDeps, sendMailAs } from './pipeline/live'
@@ -58,6 +59,7 @@ export async function supportDeps(): Promise<SupportDeps> {
     bookingPages: ownerBookingPages,
     senders: emailSenders,
     sendMail: sendMailAs,
+    aiReadiness: () => aiReadinessOf(ctx).check([...SUPPORT_AI_SLOTS]),
   }
 }
 

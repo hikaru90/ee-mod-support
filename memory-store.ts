@@ -13,6 +13,7 @@ import {
   type Gap,
   type KnowledgeSources,
   type Message,
+  type NewMessage,
   type Rules,
   type Site,
   type SupportStore,
@@ -73,12 +74,19 @@ export class InMemorySupportStore implements SupportStore {
     return structuredClone(row)
   }
 
-  async addMessage(m: Omit<Message, 'id'>): Promise<Message> {
+  async addMessage(m: NewMessage): Promise<Message> {
     if (!this.#conversations.has(m.conversationId)) throw new Error(`No support conversation ${m.conversationId}`)
     if ((m.author === 'person') !== (m.personId !== null)) throw new Error('A message has a person exactly when a person wrote it')
-    const row = { ...structuredClone(m), id: randomUUID() }
+    const row: Message = { ...structuredClone(m), id: randomUUID(), failedAt: null, failure: null }
     this.#messages.push(row)
     return structuredClone(row)
+  }
+
+  async markMessageFailed(messageId: string, failure: string, at: Date): Promise<void> {
+    const m = this.#messages.find((x) => x.id === messageId && x.author === 'visitor')
+    if (!m) throw new Error(`No visitor message ${messageId}`)
+    m.failedAt = at
+    m.failure = failure
   }
 
   async updateConversation(id: string, patch: Parameters<SupportStore['updateConversation']>[1]): Promise<Conversation> {

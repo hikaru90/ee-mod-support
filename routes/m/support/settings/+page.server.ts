@@ -10,6 +10,7 @@ import {
   type BookingPageView,
   type DutyView,
   type KnowledgeView,
+  type ReadinessView,
   type RulesView,
   type SenderView,
   type SiteView,
@@ -33,7 +34,8 @@ async function choices<T>(ctx: RegistryCall, attempted: string, tool: string): P
 
 export const load = (async ({ locals }) => {
   const { ctx, admin } = await member(locals)
-  const [duty, who, rules, sites, knowledge] = await Promise.all([
+  const [readiness, duty, who, rules, sites, knowledge] = await Promise.all([
+    run<ReadinessView>(ctx, 'support.ai_readiness', {}),
     run<DutyView>(ctx, 'support.duty_get', {}),
     run<WhoView>(ctx, 'support.who_is_on_duty', {}),
     run<RulesView>(ctx, 'support.rules_get', {}),
@@ -47,7 +49,7 @@ export const load = (async ({ locals }) => {
         choices<{ senders: SenderView[] }>(ctx, 'Listing the email senders', 'support.reply_senders'),
       ])
     : [null, null]
-  return { admin, me: ctx.principal.id, duty, who, rules, sites: sites.sites, knowledge, bookingPages, senders }
+  return { admin, me: ctx.principal.id, readiness, duty, who, rules, sites: sites.sites, knowledge, bookingPages, senders }
 }) satisfies PageServerLoad
 
 const int = (form: FormData, name: string): number => {

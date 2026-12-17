@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { toolRefusal, type ModuleMember, type ToolContext, type ToolDescriptor } from 'eigen-sdk/official'
+import { toolRefusal, type AiReadiness, type ModuleMember, type ToolContext, type ToolDescriptor } from 'eigen-sdk/official'
 import { assertOverride, assertSlot, whoIsOnDuty } from './duty'
 import { reachesPerson } from './escalation'
 import type { Feed } from './feed'
@@ -55,6 +55,13 @@ export type SupportDeps = {
   senders: (ctx: ToolContext) => Promise<Array<{ address: string; displayName: string | null; isDefault: boolean }>>
   /** One email through the Email module (email.send_mail), as the person replying. */
   sendMail: (ctx: ToolContext, mail: { to: string; from: string; replyTo: string; subject: string; text: string; html: string }) => Promise<void>
+  /** Whether the company's AI slots Support needs (SUPPORT_AI_SLOTS) resolve now; no model call. */
+  aiReadiness: () => Promise<AiReadiness>
+}
+
+/** The sentence a refusal or a page shows for an AI that is not ready: every problem, then where to fix it. */
+export function notReadyText(r: AiReadiness): string {
+  return `${r.problems.map((p) => `${p.slot}: ${p.message}`).join(' ')} Support needs a decision model, a chat model and an embedding model: use eigenInference or an endpoint that serves them (Settings → AI).`
 }
 
 /** A person's email reply to a visitor (plan §3.3), in the visitor's language (en, de). */
@@ -151,6 +158,8 @@ const messageWire = (m: Message) => ({
   decisionIds: m.decisionIds,
   answers: m.answers,
   at: m.at.toISOString(),
+  failedAt: iso(m.failedAt),
+  failure: m.failure,
 })
 
 const gapWire = (g: Gap) => ({
@@ -590,6 +599,20 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       },
     },
     {
+      name: 'support.ai_readiness',
+      module: SUPPORT_MODULE_ID,
+      summary:
+        'Whether the company’s AI can run the support chat: the decision, chat and embedding slots (Settings → AI) each resolve, checked without a model call. ready, and each problem with its slot and the reason. While not ready no site can be added and the website line stays hidden.',
+      auditClass: 'read',
+      permission: MEMBERS,
+      inputSchema: none,
+      handler: async (_ctx, input) => {
+        none.parse(input)
+        const r = await (await deps()).aiReadiness()
+        return { ready: r.ready, problems: r.problems }
+      },
+    },
+    {
       name: 'support.site_create',
       module: SUPPORT_MODULE_ID,
       summary:
@@ -602,6 +625,9 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       handler: async (_ctx, input) => {
         const i = siteCreateInput.parse(input)
         const d = await deps()
+        // No site (so no widget line) while the company's AI cannot run the pipeline (plan/phase-support-channels.md §9).
+        const ready = await d.aiReadiness()
+        if (!ready.ready) throw toolRefusal('not_configured', `Support can't go live yet. ${notReadyText(ready)}`, { problems: ready.problems })
         const at = d.now()
         if (i.kind === 'website') {
           if (i.passIssuer !== undefined) throw toolRefusal('invalid_input', 'A website has no pass issuer; passes are for kind instances.')

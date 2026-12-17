@@ -153,3 +153,20 @@ npm ci
 npx playwright install chromium
 npm run gate        # check:imports + check:types + test; *.pg.spec.ts need DATABASE_URL
 ```
+
+## AI readiness (2026-12-17, plan/phase-support-channels.md §9)
+
+- SDK re-vendored from the core's `support-channels` worktree (c2bd7b3f), `release.json` `coreApi ^1.11.0`:
+  `aiReadinessOf(ctx).check(['decision', 'chat', 'embedding'])` (`SUPPORT_AI_SLOTS`), no model call.
+- `support.ai_readiness` (read, members) answers `{ ready, problems: [{ slot, message }] }`.
+- **Switching Support on cannot be vetoed by the module**: the SDK has no activation hook (only `start`,
+  `stop` and `lifecycle.memberRemoved`). So `support.site_create` refuses (`not_configured`, every
+  problem and "Settings → AI") while not ready: without a site there is no widget line and no chat.
+- Settings shows the readiness at the top (each problem, a link to Settings → AI) and hides each
+  website's line while not ready.
+- When a visitor message fails because the AI is not ready (the gateway's `LlmNotConfiguredError`, or the
+  readiness check after the failure names a problem): the message is marked failed (`message.failed_at`,
+  `failure`, migration 0005; shown in the desk), the visitor reads the fixed "The chat is unavailable
+  right now" (en/de, never model-written), every admin gets a bell notice (`notificationsOf(ctx)`, key
+  `ai-unavailable:<day>`, opens Support settings), and the message leaves the re-run queue. No other model
+  answers. Any other failure throws and is re-run as before.

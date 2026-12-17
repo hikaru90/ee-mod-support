@@ -1,4 +1,4 @@
-import type { DecisionKindSpec, ModuleDecisionResult, PushPayload } from 'eigen-sdk/official'
+import type { AiReadiness, DecisionKindSpec, ModuleDecisionResult, ModuleNoticeInput, PushPayload } from 'eigen-sdk/official'
 import type { VisitorEvent } from '../feed'
 import type { SupportEvent, SupportStore } from '../types'
 import type { PipelineStore } from './store'
@@ -42,4 +42,8 @@ export type PipelineDeps = {
   }
   /** The desk page a pushed person opens. */
   deskUrl: (conversationId: string) => string
+  /** Whether the company's AI slots Support needs resolve now (aiReadinessOf(ctx).check, no model call). */
+  aiReadiness: () => Promise<AiReadiness>
+  /** A bell notice (notificationsOf(ctx)) to every admin of the company; throws when there is none. */
+  notifyAdmins: (notice: ModuleNoticeInput) => Promise<void>
 }

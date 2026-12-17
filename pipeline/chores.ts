@@ -1,7 +1,7 @@
 import type { PipelineDeps } from './deps'
 import { checkPickups } from './escalate'
 import { refreshKnowledge } from './knowledge'
-import { runVisitorMessage } from './run'
+import { answerOrUnavailable } from './run'
 
 /**
  * The module's tick (backgroundOf(ctx).provideTick, every minute): every chore runs, a failing chore
@@ -29,7 +29,7 @@ export async function rerunPending(d: PipelineDeps): Promise<number> {
   for (const p of await d.pipeline.pending(new Date(d.now().getTime() - RERUN_AFTER_MS), 50)) {
     if (p.attempts >= MAX_ATTEMPTS) continue
     await d.pipeline.attempt(p.messageId)
-    await runVisitorMessage(d, { conversationId: p.conversationId, messageId: p.messageId, talkToPerson: p.talkToPerson })
+    await answerOrUnavailable(d, { conversationId: p.conversationId, messageId: p.messageId, talkToPerson: p.talkToPerson })
     await d.pipeline.done(p.messageId)
     ran++
   }

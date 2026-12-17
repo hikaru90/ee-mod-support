@@ -13,6 +13,7 @@ import {
   type Gap,
   type KnowledgeSources,
   type Message,
+  type NewMessage,
   type Rules,
   type Site,
   type Style,
@@ -87,7 +88,11 @@ type MessageRow = {
   decision_ids: string[]
   answers: Record<string, string>
   at: Date
+  failed_at: Date | null
+  failure: string | null
 }
+
+const MESSAGE_COLUMNS = 'id::text, conversation_id::text, author, person_id, text, sources, decision_ids, answers, at, failed_at, failure'
 
 const toMessage = (r: MessageRow): Message => ({
   id: r.id,
@@ -99,6 +104,8 @@ const toMessage = (r: MessageRow): Message => ({
   decisionIds: r.decision_ids,
   answers: r.answers,
   at: r.at,
+  failedAt: r.failed_at,
+  failure: r.failure,
 })
 
 type GapRow = { id: string; conversation_id: string; message_id: string; question: string; area: string | null; found_at: Date; answered_at: Date | null; answered_by: string | null }
@@ -174,7 +181,7 @@ export class PgSupportStore implements SupportStore {
 
   async messages(conversationId: string): Promise<Message[]> {
     const rows = await this.sql<MessageRow[]>`
-      SELECT id::text, conversation_id::text, author, person_id, text, sources, decision_ids, answers, at
+      SELECT ${this.sql.unsafe(MESSAGE_COLUMNS)}
       FROM message WHERE conversation_id::text = ${conversationId} ORDER BY at, seq`
     return rows.map(toMessage)
   }
@@ -191,7 +198,7 @@ export class PgSupportStore implements SupportStore {
     return toConversation(r)
   }
 
-  async addMessage(m: Omit<Message, 'id'>): Promise<Message> {
+  async addMessage(m: NewMessage): Promise<Message> {
     const s = this.sql
     if ((m.author === 'person') !== (m.personId !== null)) throw new Error('A message has a person exactly when a person wrote it')
     const [c] = await s`SELECT 1 FROM conversation WHERE id::text = ${m.conversationId}`
@@ -199,8 +206,13 @@ export class PgSupportStore implements SupportStore {
     const [r] = await s<MessageRow[]>`
       INSERT INTO message (conversation_id, author, person_id, text, sources, decision_ids, answers, at)
       VALUES (${m.conversationId}::uuid, ${m.author}, ${m.personId}, ${m.text}, ${s.json(m.sources as unknown as postgres.JSONValue)}, ${m.decisionIds}::text[], ${s.json(m.answers as unknown as postgres.JSONValue)}, ${m.at})
-      RETURNING id::text, conversation_id::text, author, person_id, text, sources, decision_ids, answers, at`
+      RETURNING ${s.unsafe(MESSAGE_COLUMNS)}`
     return toMessage(r)
+  }
+
+  async markMessageFailed(messageId: string, failure: string, at: Date): Promise<void> {
+    const r = await this.sql`UPDATE message SET failed_at = ${at}, failure = ${failure} WHERE id::text = ${messageId} AND author = 'visitor'`
+    if (r.count !== 1) throw new Error(`No visitor message ${messageId}`)
   }
 
   async updateConversation(id: string, patch: Parameters<SupportStore['updateConversation']>[1]): Promise<Conversation> {

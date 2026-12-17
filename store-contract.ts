@@ -143,6 +143,17 @@ export function describeSupportStore(name: string, fresh: () => Promise<SupportS
       await expect(s.addMessage({ conversationId: c.id, author: 'person', personId: null, text: 'x', sources: [], decisionIds: [], answers: {}, at: AT })).rejects.toThrow(/person/)
     })
 
+    it('a visitor message is marked failed with its reason (the AI was not ready); a new message is not failed', async () => {
+      await s.addSite(site('s'))
+      const c = await s.addConversation(conversation('s'))
+      const m = await s.addMessage({ conversationId: c.id, author: 'visitor', personId: null, text: 'Hi', sources: [], decisionIds: [], answers: {}, at: AT })
+      expect(m).toMatchObject({ failedAt: null, failure: null })
+      await s.markMessageFailed(m.id, 'decision: no decision model', later(1))
+      expect((await s.messages(c.id))[0]).toMatchObject({ failedAt: later(1), failure: 'decision: no decision model' })
+      const bot = await s.addMessage({ conversationId: c.id, author: 'bot', personId: null, text: 'x', sources: [], decisionIds: [], answers: {}, at: AT })
+      await expect(s.markMessageFailed(bot.id, 'x', AT)).rejects.toThrow(/visitor message/)
+    })
+
     it('messages with the same time keep the order they were added in (one pipeline run: booking link, then the email ask)', async () => {
       const s = await fresh()
       await s.addSite(site('s'))
