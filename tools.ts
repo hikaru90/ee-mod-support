@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { toolRefusal, type AiReadiness, type ModuleMember, type ToolContext, type ToolDescriptor } from 'eigen-sdk/official'
+import { toolLocale, toolRefusal, type AiReadiness, type Locale, type ModuleMember, type ToolContext, type ToolDescriptor } from 'eigen-sdk/official'
+import { InputProblem, serverMessages, type ServerMessageKey, type ServerParams } from './server-messages'
 import { assertOverride, assertSlot, whoIsOnDuty } from './duty'
 import { reachesPerson } from './escalation'
 import type { Feed } from './feed'
@@ -60,8 +61,15 @@ export type SupportDeps = {
 }
 
 /** The sentence a refusal or a page shows for an AI that is not ready: every problem, then where to fix it. */
-export function notReadyText(r: AiReadiness): string {
-  return `${r.problems.map((p) => `${p.slot}: ${p.message}`).join(' ')} Support needs a decision model, a chat model and an embedding model: use eigenInference or an endpoint that serves them (Settings → AI).`
+export function notReadyText(r: AiReadiness, locale: Locale): string {
+  return serverMessages.t('srv_not_ready', locale, { problems: r.problems.map((p) => `${p.slot}: ${p.message}`).join(' ') })
+}
+
+type RefusalCode = Parameters<typeof toolRefusal>[0]
+
+/** A refusal in the caller's language (toolLocale: a person's own, else the company's). */
+async function refusal(ctx: ToolContext, code: RefusalCode, key: ServerMessageKey, params: ServerParams = {}, details?: Record<string, unknown>): Promise<Error> {
+  return toolRefusal(code, serverMessages.t(key, await toolLocale(ctx), params), details)
 }
 
 /** A person's email reply to a visitor (plan §3.3), in the visitor's language (en, de). */
@@ -83,29 +91,29 @@ const none = z.object({}).strict()
 const id = z.string().min(1).max(200)
 
 /** The person a desk action is for: only a person takes over and replies. */
-function personOf(ctx: ToolContext, what: string): string {
-  if (ctx.principal.kind !== 'human') throw toolRefusal('permission_denied', `Only a person ${what}; this principal acts for no one.`)
+async function personOf(ctx: ToolContext, why: ServerMessageKey): Promise<string> {
+  if (ctx.principal.kind !== 'human') throw await refusal(ctx, 'permission_denied', why)
   return ctx.principal.id
 }
 
 const isAdmin = (ctx: ToolContext) => ctx.principal.roles.includes('admin')
 
-async function conversationOf(d: SupportDeps, conversationId: string): Promise<Conversation> {
+async function conversationOf(ctx: ToolContext, d: SupportDeps, conversationId: string): Promise<Conversation> {
   const c = await d.store.conversation(conversationId)
-  if (!c) throw toolRefusal('data_not_found', `No support conversation ${conversationId}.`)
+  if (!c) throw await refusal(ctx, 'data_not_found', 'srv_no_conversation', { id: conversationId })
   return c
 }
 
-async function siteOf(d: SupportDeps, siteId: string): Promise<Site> {
+async function siteOf(ctx: ToolContext, d: SupportDeps, siteId: string): Promise<Site> {
   const s = await d.store.site(siteId)
-  if (!s) throw toolRefusal('data_not_found', `No support site ${siteId} (support.sites_list lists them).`)
+  if (!s) throw await refusal(ctx, 'data_not_found', 'srv_no_site', { id: siteId })
   return s
 }
 
-async function assertMembers(d: SupportDeps, ids: Iterable<string>): Promise<void> {
+async function assertMembers(ctx: ToolContext, d: SupportDeps, ids: Iterable<string>): Promise<void> {
   const known = new Set((await d.members()).map((m) => m.id))
   const unknown = [...new Set(ids)].filter((x) => !known.has(x))
-  if (unknown.length) throw toolRefusal('invalid_input', `Not a member of this company: ${unknown.join(', ')}.`)
+  if (unknown.length) throw await refusal(ctx, 'invalid_input', 'srv_not_members', { ids: unknown.join(', ') })
 }
 
 async function namesOf(d: SupportDeps, ids: Iterable<string | null>): Promise<Record<string, string>> {
@@ -115,11 +123,12 @@ async function namesOf(d: SupportDeps, ids: Iterable<string | null>): Promise<Re
 }
 
 /** Domain validation as a refusal the caller can act on (the message says what is wrong). */
-function asInput<T>(run: () => T): T {
+async function asInput<T>(ctx: ToolContext, run: () => T): Promise<T> {
   try {
     return run()
   } catch (err) {
-    throw toolRefusal('invalid_input', err instanceof Error ? err.message : String(err))
+    if (err instanceof InputProblem) throw toolRefusal('invalid_input', err.in(await toolLocale(ctx)))
+    throw err
   }
 }
 
@@ -131,7 +140,10 @@ const conversationWire = (c: Conversation) => ({
   id: c.id,
   siteId: c.siteId,
   tier: c.tier,
-  identity: c.identity,
+  /** Deprecated: the old signed identity (a userId the company's app signed). No chat has one any more: always null. */
+  identity: null,
+  /** The person as their instance states it (unsigned; customers channel only), else null. */
+  visitorIdentity: c.identity,
   email: c.email,
   company: c.company,
   companyName: c.companyName,
@@ -186,7 +198,8 @@ const conversationSchema = z.object({
   id: z.string(),
   siteId: z.string(),
   tier: z.enum(TIERS),
-  identity: z.object({ email: z.string().nullable(), name: z.string().nullable() }).nullable(),
+  identity: z.object({ userId: z.string(), email: z.string().nullable(), name: z.string().nullable() }).nullable(),
+  visitorIdentity: z.object({ email: z.string().nullable(), name: z.string().nullable() }).nullable().describe('The person as their eigenEnterprise instance states it (unsigned; customers channel only), else null.'),
   email: z.string().nullable(),
   company: z.string().nullable(),
   companyName: z.string().nullable(),
@@ -256,11 +269,11 @@ export function originOf(raw: string): string {
   try {
     u = new URL(raw.trim())
   } catch {
-    throw new Error(`"${raw}" is not an origin (like https://example.com)`)
+    throw new InputProblem('in_origin', { value: raw })
   }
   const local = u.hostname === 'localhost' || u.hostname === '127.0.0.1'
-  if (u.protocol !== 'https:' && !(local && u.protocol === 'http:')) throw new Error(`"${raw}": the widget runs on https sites only (http only on localhost)`)
-  if ((u.pathname !== '/' && u.pathname !== '') || u.search || u.hash || u.username || u.password) throw new Error(`"${raw}" has more than an origin; give scheme and host only (like https://example.com)`)
+  if (u.protocol !== 'https:' && !(local && u.protocol === 'http:')) throw new InputProblem('in_origin_https', { value: raw })
+  if ((u.pathname !== '/' && u.pathname !== '') || u.search || u.hash || u.username || u.password) throw new InputProblem('in_origin_more', { value: raw })
   return u.origin
 }
 
@@ -330,7 +343,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       permission: MEMBERS,
       inputSchema: listInput,
       outputSchema: z.object({ conversations: z.array(conversationSchema), people: z.record(z.string(), z.string()) }),
-      handler: async (_ctx, input) => {
+      handler: async (ctx, input) => {
         const i = listInput.parse(input)
         const d = await deps()
         const states = i.states ?? CONVERSATION_STATES.filter((s) => s !== 'closed')
@@ -346,10 +359,10 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       auditClass: 'read',
       permission: MEMBERS,
       inputSchema: conversationInput,
-      handler: async (_ctx, input) => {
+      handler: async (ctx, input) => {
         const { conversationId } = conversationInput.parse(input)
         const d = await deps()
-        const c = await conversationOf(d, conversationId)
+        const c = await conversationOf(ctx, d, conversationId)
         const [messages, gaps] = await Promise.all([d.store.messages(c.id), d.store.gaps({ open: false })])
         return {
           conversation: conversationWire(c),
@@ -372,13 +385,13 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       outputSchema: z.object({ conversation: conversationSchema }),
       handler: async (ctx, input) => {
         const { conversationId } = conversationInput.parse(input)
-        const me = personOf(ctx, 'takes a support chat over')
+        const me = await personOf(ctx, 'srv_person_take_over')
         const d = await deps()
-        const c = await conversationOf(d, conversationId)
-        if (c.state === 'closed') throw toolRefusal('data_conflict', 'This chat is closed.')
+        const c = await conversationOf(ctx, d, conversationId)
+        if (c.state === 'closed') throw await refusal(ctx, 'data_conflict', 'srv_closed')
         if (c.state === 'with_person') {
           if (c.holderId === me) return { conversation: conversationWire(c) }
-          throw toolRefusal('data_conflict', 'Someone else holds this chat; they hand it back first.', { holderId: c.holderId })
+          throw await refusal(ctx, 'data_conflict', 'srv_held_by_other', {}, { holderId: c.holderId })
         }
         const next = await d.store.updateConversation(c.id, { state: 'with_person', holderId: me })
         await d.emit('support.taken_over', { conversationId: c.id, personId: me, tier: c.tier })
@@ -397,10 +410,10 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       inputSchema: replyInput,
       handler: async (ctx, input) => {
         const i = replyInput.parse(input)
-        const me = personOf(ctx, 'replies in a support chat')
+        const me = await personOf(ctx, 'srv_person_reply')
         const d = await deps()
-        const c = await conversationOf(d, i.conversationId)
-        if (c.state !== 'with_person' || c.holderId !== me) throw toolRefusal('data_conflict', 'Take the chat over first (support.take_over); only the person holding it replies.')
+        const c = await conversationOf(ctx, d, i.conversationId)
+        if (c.state !== 'with_person' || c.holderId !== me) throw await refusal(ctx, 'data_conflict', 'srv_take_over_first')
         const at = d.now()
         const m = await d.store.addMessage({ conversationId: c.id, author: 'person', personId: me, text: i.text, sources: [], decisionIds: [], answers: {}, at })
         await d.store.updateConversation(c.id, { lastMessageAt: at })
@@ -421,9 +434,9 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       handler: async (ctx, input) => {
         const { conversationId } = conversationInput.parse(input)
         const d = await deps()
-        const c = await conversationOf(d, conversationId)
-        if (c.state !== 'with_person') throw toolRefusal('data_conflict', 'Nobody holds this chat.')
-        if (c.holderId !== ctx.principal.id && !isAdmin(ctx)) throw toolRefusal('permission_denied', 'Only the person holding this chat (or an admin) hands it back.')
+        const c = await conversationOf(ctx, d, conversationId)
+        if (c.state !== 'with_person') throw await refusal(ctx, 'data_conflict', 'srv_nobody_holds')
+        if (c.holderId !== ctx.principal.id && !isAdmin(ctx)) throw await refusal(ctx, 'permission_denied', 'srv_hand_back_holder')
         const next = await d.store.updateConversation(c.id, { state: 'open', holderId: null })
         await d.feed.publish(c.id, { type: 'person_left' })
         return { conversation: conversationWire(next) }
@@ -442,10 +455,10 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       handler: async (ctx, input) => {
         const { conversationId } = conversationInput.parse(input)
         const d = await deps()
-        const c = await conversationOf(d, conversationId)
-        if (c.state === 'closed') throw toolRefusal('data_conflict', 'This chat is closed already.')
+        const c = await conversationOf(ctx, d, conversationId)
+        if (c.state === 'closed') throw await refusal(ctx, 'data_conflict', 'srv_closed_already')
         if (c.state === 'with_person' && c.holderId !== ctx.principal.id && !isAdmin(ctx))
-          throw toolRefusal('permission_denied', 'Someone else holds this chat; they (or an admin) close it.')
+          throw await refusal(ctx, 'permission_denied', 'srv_close_holder')
         const next = await d.store.updateConversation(c.id, { state: 'closed', holderId: null, closedAt: d.now() })
         await d.emit('support.closed', { conversationId: c.id, by: ctx.principal.id, tier: c.tier })
         await d.feed.publish(c.id, { type: 'closed' })
@@ -467,8 +480,8 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
         const d = await deps()
         if (i.gapId) {
           const g = await d.store.gap(i.gapId)
-          if (!g) throw toolRefusal('data_not_found', `No knowledge gap ${i.gapId}.`)
-          if (g.answeredAt) throw toolRefusal('data_conflict', 'This knowledge gap is answered already.')
+          if (!g) throw await refusal(ctx, 'data_not_found', 'srv_no_gap', { id: i.gapId })
+          if (g.answeredAt) throw await refusal(ctx, 'data_conflict', 'srv_gap_answered')
         }
         const filed = await d.fileDeskAnswer(ctx, { question: i.question, answer: i.answer, gapId: i.gapId ?? null })
         const gap = i.gapId ? gapWire(await d.store.answerGap(i.gapId, ctx.principal.id, d.now())) : null
@@ -483,7 +496,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       permission: MEMBERS,
       inputSchema: z.object({ open: z.boolean().default(true) }).strict(),
       outputSchema: z.object({ areas: z.array(z.object({ area: z.string().nullable(), gaps: z.array(gapSchema) })) }),
-      handler: async (_ctx, input) => {
+      handler: async (ctx, input) => {
         const { open } = z.object({ open: z.boolean().default(true) }).strict().parse(input)
         const d = await deps()
         const groups = new Map<string | null, Gap[]>()
@@ -501,7 +514,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       auditClass: 'read',
       permission: MEMBERS,
       inputSchema: none,
-      handler: async (_ctx, input) => {
+      handler: async (ctx, input) => {
         none.parse(input)
         const d = await deps()
         const duty = await d.store.duty()
@@ -524,12 +537,12 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       activity: () => 'Set the support duty',
       permission: ADMIN,
       inputSchema: dutySetInput,
-      handler: async (_ctx, input) => {
+      handler: async (ctx, input) => {
         const i = dutySetInput.parse(input)
         const d = await deps()
         const slots = i.slots.map((s) => ({ ...s, weekday: s.weekday as 1 | 2 | 3 | 4 | 5 | 6 | 7 }))
-        asInput(() => slots.forEach((s) => assertSlot(s)))
-        await assertMembers(d, [...(i.defaultPersonId ? [i.defaultPersonId] : []), ...slots.map((s) => s.personId)])
+        await asInput(ctx, () => slots.forEach((s) => assertSlot(s)))
+        await assertMembers(ctx, d, [...(i.defaultPersonId ? [i.defaultPersonId] : []), ...slots.map((s) => s.personId)])
         const duty = await d.store.setDuty(i.defaultPersonId, slots)
         return { ...duty, overrides: duty.overrides.map((o) => ({ ...o, createdAt: o.createdAt.toISOString() })) }
       },
@@ -549,16 +562,16 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
         const d = await deps()
         if ('remove' in i) {
           const o = (await d.store.duty()).overrides.find((x) => x.id === i.remove)
-          if (!o) throw toolRefusal('data_not_found', `No duty override ${i.remove}.`)
-          if (o.personId !== ctx.principal.id && !isAdmin(ctx)) throw toolRefusal('permission_denied', 'Only the person covering (or an admin) removes this override.')
+          if (!o) throw await refusal(ctx, 'data_not_found', 'srv_no_override', { id: i.remove })
+          if (o.personId !== ctx.principal.id && !isAdmin(ctx)) throw await refusal(ctx, 'permission_denied', 'srv_override_remove')
           await d.store.removeOverride(o.id)
           return { removed: o.id }
         }
-        const personId = i.add.personId ?? personOf(ctx, 'covers support duty')
-        if (personId !== ctx.principal.id && !isAdmin(ctx)) throw toolRefusal('permission_denied', 'You set an override for yourself; an admin sets one for someone else.')
+        const personId = i.add.personId ?? await personOf(ctx, 'srv_person_cover')
+        if (personId !== ctx.principal.id && !isAdmin(ctx)) throw await refusal(ctx, 'permission_denied', 'srv_override_self')
         const o = { personId, from: i.add.from, to: i.add.to, timeZone: i.add.timeZone, createdBy: ctx.principal.id, createdAt: d.now() }
-        asInput(() => assertOverride(o))
-        await assertMembers(d, [personId])
+        await asInput(ctx, () => assertOverride(o))
+        await assertMembers(ctx, d, [personId])
         const added = await d.store.addOverride(o)
         return { added: { ...added, createdAt: added.createdAt.toISOString() } }
       },
@@ -571,7 +584,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       auditClass: 'read',
       permission: MEMBERS,
       inputSchema: whoInput,
-      handler: async (_ctx, input) => {
+      handler: async (ctx, input) => {
         const i = whoInput.parse(input)
         const d = await deps()
         const duty = await d.store.duty()
@@ -592,7 +605,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       auditClass: 'read',
       permission: MEMBERS,
       inputSchema: none,
-      handler: async (_ctx, input) => {
+      handler: async (ctx, input) => {
         none.parse(input)
         const d = await deps()
         return { sites: (await d.store.sites()).map(siteWire) }
@@ -606,7 +619,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       auditClass: 'read',
       permission: MEMBERS,
       inputSchema: none,
-      handler: async (_ctx, input) => {
+      handler: async (ctx, input) => {
         none.parse(input)
         const r = await (await deps()).aiReadiness()
         return { ready: r.ready, problems: r.problems }
@@ -622,27 +635,58 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       activity: (input) => `Added the support site ${(input as { name?: string }).name ?? ''}`.trim(),
       permission: ADMIN,
       inputSchema: siteCreateInput,
-      handler: async (_ctx, input) => {
+      handler: async (ctx, input) => {
         const i = siteCreateInput.parse(input)
         const d = await deps()
         // No site (so no widget line) while the company's AI cannot run the pipeline (plan/phase-support-channels.md §9).
         const ready = await d.aiReadiness()
-        if (!ready.ready) throw toolRefusal('not_configured', `Support can't go live yet. ${notReadyText(ready)}`, { problems: ready.problems })
+        if (!ready.ready) throw toolRefusal('not_configured', notReadyText(ready, await toolLocale(ctx)), { problems: ready.problems })
         const at = d.now()
         if (i.kind === 'website') {
-          if (i.passIssuer !== undefined) throw toolRefusal('invalid_input', 'A website has no pass issuer; passes are for kind instances.')
-          const allowedOrigins = [...new Set(asInput(() => (i.allowedOrigins ?? []).map(originOf)))]
+          if (i.passIssuer !== undefined) throw await refusal(ctx, 'invalid_input', 'srv_website_no_issuer')
+          const allowedOrigins = [...new Set(await asInput(ctx, () => (i.allowedOrigins ?? []).map(originOf)))]
           const site = await d.store.addSite({ id: d.newSiteId(), name: i.name, kind: 'website', allowedOrigins, passIssuer: null, style: DEFAULT_STYLE, createdAt: at })
           return { site: siteWire(site) }
         }
-        if (i.allowedOrigins?.length) throw toolRefusal('invalid_input', 'An instances site has no allowed origins: each pass carries the origins of its instance.')
-        if (i.passIssuer === undefined) throw toolRefusal('invalid_input', 'An instances site needs passIssuer: the https origin of the Cloud that signs the passes (https://cloud.eigenenterprise.app).')
-        const passIssuer = asInput(() => issuerOf(i.passIssuer!))
+        if (i.allowedOrigins?.length) throw await refusal(ctx, 'invalid_input', 'srv_instances_no_origins')
+        if (i.passIssuer === undefined) throw await refusal(ctx, 'invalid_input', 'srv_instances_needs_issuer')
+        const passIssuer = await asInput(ctx, () => issuerOf(i.passIssuer!))
         // One channel for every hosted instance: a pass with no site id goes to it (public/surface.ts).
         if ((await d.store.sites()).some((s) => s.kind === 'instances'))
-          throw toolRefusal('invalid_input', 'There is already an eigenEnterprise-customers channel; there can be only one. Change its pass issuer with support.site_update instead.')
+          throw await refusal(ctx, 'invalid_input', 'srv_one_instances')
         const site = await d.store.addSite({ id: d.newSiteId(), name: i.name, kind: 'instances', allowedOrigins: [], passIssuer, style: DEFAULT_STYLE, createdAt: at })
         return { site: siteWire(site) }
+      },
+    },
+    // The per-site secret is gone (owner, 2026-12-17; plan/phase-support-channels.md §1). These two stay
+    // registered with their old input so a caller of the old contract gets a clear refusal, not an
+    // unknown tool, until the core's deprecation window for them ends.
+    {
+      name: 'support.site_secret_reveal',
+      module: SUPPORT_MODULE_ID,
+      summary:
+        'Deprecated: support sites have no secret any more, so this always refuses. A website chat is anonymous; an eigenEnterprise customer’s chat is proven by the pass from eigenEnterprise Cloud (support.site_create kind instances).',
+      auditClass: 'read',
+      permission: ADMIN,
+      inputSchema: siteIdInput,
+      handler: async (ctx, input) => {
+        siteIdInput.parse(input)
+        throw await refusal(ctx, 'data_not_found', 'srv_secret_gone')
+      },
+    },
+    {
+      name: 'support.site_secret_rotate',
+      module: SUPPORT_MODULE_ID,
+      summary:
+        'Deprecated: support sites have no secret any more, so this always refuses and changes nothing. A website chat is anonymous; an eigenEnterprise customer’s chat is proven by the pass from eigenEnterprise Cloud (support.site_create kind instances).',
+      auditClass: 'mutate',
+      approvalRisk: 'destructive',
+      activity: () => 'Tried to rotate a support site’s secret (there is none any more)',
+      permission: ADMIN,
+      inputSchema: siteIdInput,
+      handler: async (ctx, input) => {
+        siteIdInput.parse(input)
+        throw await refusal(ctx, 'data_not_found', 'srv_secret_gone')
       },
     },
     {
@@ -655,19 +699,19 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       activity: () => 'Changed a support site',
       permission: ADMIN,
       inputSchema: siteUpdateInput,
-      handler: async (_ctx, input) => {
+      handler: async (ctx, input) => {
         const i = siteUpdateInput.parse(input)
         const d = await deps()
-        const site = await siteOf(d, i.siteId)
+        const site = await siteOf(ctx, d, i.siteId)
         const patch: Partial<Pick<Site, 'name' | 'allowedOrigins' | 'passIssuer'>> = {}
         if (i.name !== undefined) patch.name = i.name
         if (i.allowedOrigins !== undefined) {
-          if (site.kind !== 'website') throw toolRefusal('invalid_input', 'An instances site has no allowed origins: each pass carries the origins of its instance.')
-          patch.allowedOrigins = [...new Set(asInput(() => i.allowedOrigins!.map(originOf)))]
+          if (site.kind !== 'website') throw await refusal(ctx, 'invalid_input', 'srv_instances_no_origins')
+          patch.allowedOrigins = [...new Set(await asInput(ctx, () => i.allowedOrigins!.map(originOf)))]
         }
         if (i.passIssuer !== undefined) {
-          if (site.kind !== 'instances') throw toolRefusal('invalid_input', 'A website has no pass issuer; passes are for kind instances.')
-          patch.passIssuer = asInput(() => issuerOf(i.passIssuer!))
+          if (site.kind !== 'instances') throw await refusal(ctx, 'invalid_input', 'srv_website_no_issuer')
+          patch.passIssuer = await asInput(ctx, () => issuerOf(i.passIssuer!))
         }
         return { site: siteWire(await d.store.updateSite(i.siteId, patch)) }
       },
@@ -680,10 +724,10 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       permission: MEMBERS,
       inputSchema: siteIdInput,
       outputSchema: z.object({ siteId: z.string(), style: styleSchema }),
-      handler: async (_ctx, input) => {
+      handler: async (ctx, input) => {
         const { siteId } = siteIdInput.parse(input)
         const d = await deps()
-        return { siteId, style: (await siteOf(d, siteId)).style }
+        return { siteId, style: (await siteOf(ctx, d, siteId)).style }
       },
     },
     {
@@ -697,10 +741,10 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       permission: ADMIN,
       inputSchema: styleSetInput,
       outputSchema: z.object({ siteId: z.string(), style: styleSchema }),
-      handler: async (_ctx, input) => {
+      handler: async (ctx, input) => {
         const i = styleSetInput.parse(input)
         const d = await deps()
-        const site = await siteOf(d, i.siteId)
+        const site = await siteOf(ctx, d, i.siteId)
         const style = styleSchema.parse({ ...site.style, ...i.style })
         return { siteId: i.siteId, style: (await d.store.updateSite(i.siteId, { style })).style }
       },
@@ -713,7 +757,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       permission: MEMBERS,
       inputSchema: none,
       outputSchema: knowledgeSchema,
-      handler: async (_ctx, input) => {
+      handler: async (ctx, input) => {
         none.parse(input)
         return (await deps()).store.knowledgeSources()
       },
@@ -728,7 +772,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       permission: ADMIN,
       inputSchema: knowledgeSchema,
       outputSchema: knowledgeSchema,
-      handler: async (_ctx, input) => {
+      handler: async (ctx, input) => {
         const k = knowledgeSchema.parse(input)
         return (await deps()).store.setKnowledgeSources({ ...k, wikiPages: [...new Set(k.wikiPages)] })
       },
@@ -741,7 +785,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       auditClass: 'read',
       permission: MEMBERS,
       inputSchema: none,
-      handler: async (_ctx, input) => {
+      handler: async (ctx, input) => {
         none.parse(input)
         const rules = await (await deps()).store.rules()
         return { ...rules, tiers: Object.fromEntries(TIERS.map((t) => [t, { reachesPerson: reachesPerson(t) }])) }
@@ -762,15 +806,15 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
         const i = rulesSetInput.parse(input)
         const d = await deps()
         const next = rulesSchema.parse({ ...(await d.store.rules()), ...i })
-        if (next.areas.length === 1) throw toolRefusal('invalid_input', 'Give at least two support areas, or none.')
-        if (new Set(next.areas).size !== next.areas.length) throw toolRefusal('invalid_input', 'The support areas repeat a name.')
+        if (next.areas.length === 1) throw await refusal(ctx, 'invalid_input', 'srv_areas_two')
+        if (new Set(next.areas).size !== next.areas.length) throw await refusal(ctx, 'invalid_input', 'srv_areas_repeat')
         if (i.bookingPageId) {
           const page = (await d.bookingPages()).find((p) => p.id === i.bookingPageId)
-          if (!page) throw toolRefusal('invalid_input', `The booking page ${i.bookingPageId} is not one of the company owner’s (support.booking_pages lists them; the bot hands it out as the owner).`)
-          if (!page.active) throw toolRefusal('invalid_input', `The booking page “${page.title}” is switched off; switch it on in Calendar first.`)
+          if (!page) throw await refusal(ctx, 'invalid_input', 'srv_booking_not_owner', { id: i.bookingPageId })
+          if (!page.active) throw await refusal(ctx, 'invalid_input', 'srv_booking_off', { title: page.title })
         }
         if (i.replyFrom && !(await d.senders(ctx)).some((x) => x.address.toLowerCase() === i.replyFrom!.toLowerCase()))
-          throw toolRefusal('invalid_input', `${i.replyFrom} is not one of the Email module’s senders (support.reply_senders lists them).`)
+          throw await refusal(ctx, 'invalid_input', 'srv_sender_unknown', { address: i.replyFrom })
         return d.store.setRules(next)
       },
     },
@@ -786,13 +830,13 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       inputSchema: replyInput,
       handler: async (ctx, input) => {
         const i = replyInput.parse(input)
-        const me = personOf(ctx, 'replies to a visitor by email')
+        const me = await personOf(ctx, 'srv_person_email')
         const d = await deps()
-        const c = await conversationOf(d, i.conversationId)
-        if (c.state !== 'waiting') throw toolRefusal('data_conflict', 'Only a chat that waits for us is answered by email; in a chat you hold, write in the chat (support.reply).')
-        if (!c.email) throw toolRefusal('data_conflict', 'The visitor left no email address in this chat.')
+        const c = await conversationOf(ctx, d, i.conversationId)
+        if (c.state !== 'waiting') throw await refusal(ctx, 'data_conflict', 'srv_email_only_waiting')
+        if (!c.email) throw await refusal(ctx, 'data_conflict', 'srv_no_visitor_email')
         const from = (await d.store.rules()).replyFrom
-        if (!from) throw toolRefusal('invalid_input', 'No support sender is set: choose one in Support settings (support.rules_set replyFrom).')
+        if (!from) throw await refusal(ctx, 'invalid_input', 'srv_no_sender')
         const site = await d.store.site(c.siteId)
         if (!site) throw new Error(`support: conversation ${c.id} names a missing site ${c.siteId}`)
         // Sent first: a failed or refused send stores nothing, so the chat never shows a reply that did not go out.
@@ -812,7 +856,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       auditClass: 'read',
       permission: ADMIN,
       inputSchema: none,
-      handler: async (_ctx, input) => {
+      handler: async (ctx, input) => {
         none.parse(input)
         return { pages: await (await deps()).bookingPages() }
       },

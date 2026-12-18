@@ -1,5 +1,6 @@
 import { createPublicKey, verify, type KeyObject } from 'node:crypto'
 import { z } from 'zod'
+import { InputProblem, serverMessages, type ServerMessageKey, type ServerParams } from '../server-messages'
 import { PASS_PLANS, type PassPlan, type Tier } from '../types'
 
 /**
@@ -41,7 +42,11 @@ export const passPayloadSchema = z
 
 export type SupportPass = z.infer<typeof passPayloadSchema>
 
-export type PassCheck = { ok: true; pass: SupportPass } | { ok: false; reason: string }
+/** Why a pass was refused: the English reason (logs) and the key to write it in the reader's language. */
+export type PassRefusal = { reason: string; why: { key: ServerMessageKey; params: ServerParams } }
+const refusal = (key: ServerMessageKey, params: ServerParams = {}): PassRefusal => ({ reason: serverMessages.t(key, 'en', params), why: { key, params } })
+
+export type PassCheck = { ok: true; pass: SupportPass } | ({ ok: false } & PassRefusal)
 
 /** The key for `kid` from `issuer`, or null when the issuer publishes no such key. Throws when the keys can't be read. */
 export type PassKeys = (issuer: string, kid: string) => Promise<KeyObject | null>
@@ -55,41 +60,41 @@ export function issuerOf(raw: string): string {
   try {
     u = new URL(raw.trim())
   } catch {
-    throw new Error(`"${raw}" is not an origin (like https://cloud.eigenenterprise.app)`)
+    throw new InputProblem('in_issuer', { value: raw })
   }
-  if (u.protocol !== 'https:') throw new Error(`"${raw}": the pass issuer must be an https origin`)
+  if (u.protocol !== 'https:') throw new InputProblem('in_issuer_https', { value: raw })
   if ((u.pathname !== '/' && u.pathname !== '') || u.search || u.hash || u.username || u.password)
-    throw new Error(`"${raw}" has more than an origin; give scheme and host only (like https://cloud.eigenenterprise.app)`)
+    throw new InputProblem('in_issuer_more', { value: raw })
   return u.origin
 }
 
 const B64URL = /^[A-Za-z0-9_-]+$/
 
 /** Shape only: the payload, the signed bytes and the signature; a reason when it isn't a pass. */
-export function parsePass(token: unknown): { payload: SupportPass; signed: Buffer; signature: Buffer } | { reason: string } {
-  if (typeof token !== 'string' || token.length === 0) return { reason: 'no pass' }
-  if (token.length > MAX_PASS) return { reason: 'the pass is too long' }
+export function parsePass(token: unknown): { payload: SupportPass; signed: Buffer; signature: Buffer } | PassRefusal {
+  if (typeof token !== 'string' || token.length === 0) return refusal('pass_none')
+  if (token.length > MAX_PASS) return refusal('pass_too_long')
   const parts = token.split('.')
-  if (parts.length !== 2 || !B64URL.test(parts[0]) || !B64URL.test(parts[1])) return { reason: 'not a pass (two base64url parts joined by one dot)' }
+  if (parts.length !== 2 || !B64URL.test(parts[0]) || !B64URL.test(parts[1])) return refusal('pass_malformed')
   let raw: unknown
   try {
     raw = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'))
   } catch {
-    return { reason: 'the pass payload is not JSON' }
+    return refusal('pass_not_json')
   }
   const parsed = passPayloadSchema.safeParse(raw)
-  if (!parsed.success) return { reason: `the pass payload is not a support pass (${parsed.error.issues.map((i) => i.path.join('.') || 'payload').join(', ')})` }
+  if (!parsed.success) return refusal('pass_not_support', { fields: parsed.error.issues.map((i) => i.path.join('.') || 'payload').join(', ') })
   return { payload: parsed.data, signed: Buffer.from(parts[0], 'ascii'), signature: Buffer.from(parts[1], 'base64url') }
 }
 
 /** Verifies a pass against the issuer's keys at `now`. */
 export async function verifyPass(token: unknown, issuer: string, keys: PassKeys, now: Date): Promise<PassCheck> {
   const p = parsePass(token)
-  if ('reason' in p) return { ok: false, reason: p.reason }
+  if ('reason' in p) return { ok: false, ...p }
   const key = await keys(issuer, p.payload.kid)
-  if (!key) return { ok: false, reason: `the pass is signed with a key ${issuer} does not publish` }
-  if (p.signature.length !== 64 || !verify(null, p.signed, key, p.signature)) return { ok: false, reason: 'the pass signature does not verify' }
-  if (p.payload.exp * 1000 <= now.getTime()) return { ok: false, reason: 'the pass has expired' }
+  if (!key) return { ok: false, ...refusal('pass_unknown_key', { issuer }) }
+  if (p.signature.length !== 64 || !verify(null, p.signed, key, p.signature)) return { ok: false, ...refusal('pass_bad_signature') }
+  if (p.payload.exp * 1000 <= now.getTime()) return { ok: false, ...refusal('pass_expired') }
   return { ok: true, pass: p.payload }
 }
 

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { visitorPrincipal, type PublicSurface } from 'eigen-sdk/official'
+import { bindTestReaderLocale } from 'eigen-sdk/official/test-kernel'
 import { createMemoryFeed, type Feed } from '../feed'
 import { InMemorySupportStore } from '../memory-store'
 import type { VisitorMessageInput } from '../pipeline'
@@ -27,6 +28,7 @@ let consents: string[]
 let brand: { accent: string; background: string; text: string } | null
 
 beforeEach(async () => {
+  bindTestReaderLocale('en')
   store = new InMemorySupportStore()
   feed = createMemoryFeed()
   pipeline = []
@@ -49,12 +51,13 @@ beforeEach(async () => {
   }))
 })
 
-async function call(method: string, pattern: string, opts: { body?: unknown; token?: string | null; site?: string | null; pass?: string; signal?: AbortSignal } = {}) {
+async function call(method: string, pattern: string, opts: { body?: unknown; token?: string | null; site?: string | null; pass?: string; lang?: string; signal?: AbortSignal } = {}) {
   const route = surface.routes.find((r) => r.pattern === pattern)!
   // site null: no ?site= at all (an instance's widget sends only its pass).
   const url = new URL(`https://os.k.de/pub/support${pattern}`)
   if (opts.site !== null) url.searchParams.set('site', opts.site ?? 'site_1')
   if (opts.pass !== undefined) url.searchParams.set('pass', opts.pass)
+  if (opts.lang !== undefined) url.searchParams.set('lang', opts.lang)
   const headers: Record<string, string> = { 'content-type': 'application/json' }
   const token = opts.token === undefined ? TOKEN : opts.token
   if (token) headers[VISITOR_HEADER] = token
@@ -298,5 +301,15 @@ describe('support public surface', () => {
     expect(html).toMatch(/http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; script-src &#39;nonce-/)
     expect(html).not.toContain('frame-ancestors')
     expect(html).not.toContain('innerHTML')
+  })
+})
+
+describe('the visitor’s language', () => {
+  it('errors read in the chat page’s lang; without one, in the reader’s (their cookie, else the company’s)', async () => {
+    expect(await (await call('POST', '/api/email', { lang: 'de-DE', body: { email: 'a@k.de', consent: true } })).json()).toEqual({ error: 'Schreib zuerst eine Nachricht.' })
+    expect(await (await call('POST', '/api/email', { lang: 'en', body: { email: 'a@k.de', consent: true } })).json()).toEqual({ error: 'Write a message first.' })
+    bindTestReaderLocale('de')
+    expect(await (await call('POST', '/api/messages', { site: 'nope', body: { text: 'x' } })).json()).toEqual({ error: 'Diesen Kanal gibt es nicht.' })
+    expect(await (await call('GET', '/chat', { site: 'nope' })).text()).toBe('Diesen Kanal gibt es nicht.')
   })
 })

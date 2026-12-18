@@ -16,6 +16,7 @@
  *   and the caller shows the person {@link STALE_MICROPHONE_NOTE} — visible, not silent.
  * No microphone at all, or permission denied, stays the browser's real error.
  */
+import { m } from '../paraglide/messages.js'
 import {
   deviceOptions,
   forget,
@@ -59,14 +60,17 @@ export type OpenedMicrophone = {
 /** The chosen device could not be opened: the browser's own errors for a missing / unmatched device. */
 const CHOSEN_GONE = new Set(['OverconstrainedError', 'NotFoundError'])
 
+/** The note in English (host surface); the dictation bar shows {@link staleMicrophoneNote}. */
 export const STALE_MICROPHONE_NOTE =
   "Your chosen microphone wasn't found, so the default microphone is recording. Choose another under Audio devices in the settings menu."
 
+/** {@link STALE_MICROPHONE_NOTE} in the reader's language. */
+export function staleMicrophoneNote(): string {
+  return m.voice_stale_microphone_note()
+}
+
 export function chosenMicrophoneMessage(label: string | null): string {
-  const where = 'Choose another under Audio devices in the settings menu.'
-  return label
-    ? `The chosen microphone (${label}) is not available. ${where}`
-    : `The chosen microphone could not be checked. ${where}`
+  return label ? m.voice_chosen_microphone_unavailable({ label }) : m.voice_chosen_microphone_unchecked()
 }
 
 export class ChosenMicrophoneUnavailable extends Error {

@@ -1,5 +1,9 @@
+import { error } from '@sveltejs/kit'
 import type { Actions, PageServerLoad } from 'eigen-sdk/official/ui/types'
-import { act, field, member, run, type ConversationView, type GapView, type MessageView, type RulesView, type SiteView } from '../../../page-server'
+import { act, field, member, run, type PageEvent, type ConversationView, type GapView, type MessageView, type RulesView, type SiteView } from '../../../page-server'
+import type { Locale } from 'eigen-sdk/official'
+import type { SupportMessageKey } from '../../../messages'
+import { serverMessages } from '../../../server-messages'
 import { CONVERSATION_STATES, MOODS, TIERS } from '../../../types'
 
 /**
@@ -13,21 +17,21 @@ type Opened = { conversation: ConversationView; messages: MessageView[]; gaps: G
 type Gaps = { areas: Array<{ area: string | null; gaps: GapView[] }> }
 
 /** One query value of a closed set: absent → null; anything else fails loud as a 400. */
-function oneOf<T extends string>(url: URL, name: string, set: readonly T[]): T | null {
+function oneOf<T extends string>(url: URL, name: string, set: readonly T[], locale: Locale): T | null {
   const v = url.searchParams.get(name)
   if (v === null || v === '') return null
-  if (!(set as readonly string[]).includes(v)) throw new Error(`?${name}=${v} is not one of ${set.join(', ')}`)
+  if (!(set as readonly string[]).includes(v)) error(400, serverMessages.t('page_bad_filter', locale, { name, value: v, allowed: set.join(', ') }))
   return v as T
 }
 
-export const load = (async ({ locals, url }) => {
-  const { ctx, admin } = await member(locals)
+export const load = (async ({ locals, url, request }) => {
+  const { ctx, admin, locale } = await member({ locals, request })
   const sites = await run<{ sites: SiteView[] }>(ctx, 'support.sites_list', {})
   const filter = {
-    site: oneOf(url, 'site', sites.sites.map((s) => s.id)),
-    state: oneOf(url, 'state', CONVERSATION_STATES),
-    tier: oneOf(url, 'tier', TIERS),
-    mood: oneOf(url, 'mood', MOODS),
+    site: oneOf(url, 'site', sites.sites.map((s) => s.id), locale),
+    state: oneOf(url, 'state', CONVERSATION_STATES, locale),
+    tier: oneOf(url, 'tier', TIERS, locale),
+    mood: oneOf(url, 'mood', MOODS, locale),
   }
   const input: Record<string, unknown> = {}
   if (filter.site) input.siteIds = [filter.site]
@@ -48,41 +52,41 @@ export const load = (async ({ locals, url }) => {
 }) satisfies PageServerLoad
 
 const conversationAction =
-  (action: 'takeOver' | 'handBack' | 'close', attempted: string, tool: string) =>
-  async ({ locals, request }: { locals: Parameters<typeof member>[0]; request: Request }) => {
-    const { ctx } = await member(locals)
+  (action: 'takeOver' | 'handBack' | 'close', attempted: SupportMessageKey, tool: string) =>
+  async ({ locals, request }: PageEvent) => {
+    const { ctx, locale } = await member({ locals, request })
     const conversationId = field(await request.formData(), 'conversationId')
-    const out = await act(action, attempted, tool, { conversationId }, ctx)
+    const out = await act(action, attempted, tool, { conversationId }, ctx, locale)
     return out.ok ? { action, ok: true as const } : out.failure
   }
 
 export const actions = {
   /** support.take_over: you hold it; the bot goes quiet. */
-  takeOver: conversationAction('takeOver', 'Taking the chat over', 'support.take_over'),
+  takeOver: conversationAction('takeOver', 'support_attempted_take_over', 'support.take_over'),
   /** support.reply: your words to the visitor. */
   reply: async ({ locals, request }) => {
-    const { ctx } = await member(locals)
+    const { ctx, locale } = await member({ locals, request })
     const form = await request.formData()
-    const out = await act('reply', 'Sending your reply', 'support.reply', { conversationId: field(form, 'conversationId'), text: field(form, 'text') }, ctx)
+    const out = await act('reply', 'support_attempted_reply', 'support.reply', { conversationId: field(form, 'conversationId'), text: field(form, 'text') }, ctx, locale)
     return out.ok ? { action: 'reply' as const, ok: true as const } : out.failure
   },
   /** support.reply_by_email: a chat that waits for us, answered to the visitor's email (plan §3.3). */
   replyByEmail: async ({ locals, request }) => {
-    const { ctx } = await member(locals)
+    const { ctx, locale } = await member({ locals, request })
     const form = await request.formData()
-    const out = await act('replyByEmail', 'Sending your email reply', 'support.reply_by_email', { conversationId: field(form, 'conversationId'), text: field(form, 'text') }, ctx)
+    const out = await act('replyByEmail', 'support_attempted_reply_by_email', 'support.reply_by_email', { conversationId: field(form, 'conversationId'), text: field(form, 'text') }, ctx, locale)
     return out.ok ? { action: 'replyByEmail' as const, ok: true as const } : out.failure
   },
   /** support.hand_back: the AI answers again. */
-  handBack: conversationAction('handBack', 'Handing the chat back', 'support.hand_back'),
+  handBack: conversationAction('handBack', 'support_attempted_hand_back', 'support.hand_back'),
   /** support.close. */
-  close: conversationAction('close', 'Closing the chat', 'support.close'),
+  close: conversationAction('close', 'support_attempted_close', 'support.close'),
   /** support.file_answer for a knowledge gap (a desk answer). */
   fileAnswer: async ({ locals, request }) => {
-    const { ctx } = await member(locals)
+    const { ctx, locale } = await member({ locals, request })
     const form = await request.formData()
     const input = { gapId: field(form, 'gapId'), question: field(form, 'question'), answer: field(form, 'answer') }
-    const out = await act('fileAnswer', 'Filing the answer', 'support.file_answer', input, ctx)
+    const out = await act('fileAnswer', 'support_attempted_file', 'support.file_answer', input, ctx, locale)
     return out.ok ? { action: 'fileAnswer' as const, ok: true as const } : out.failure
   },
 } satisfies Actions

@@ -13,6 +13,7 @@ import {
 import { askNeedsPerson, shouldEscalate, type Escalation } from '../escalation'
 import { isLlmNotConfigured, type ModuleDecisionResult } from 'eigen-sdk/official'
 import { ABUSE_BLOCK_HOURS, SUPPORT_PAGE, type Conversation, type Message, type MessageSource, type Mood } from '../types'
+import { serverMessages } from '../server-messages'
 import type { PipelineDeps } from './deps'
 import { escalate } from './escalate'
 import { searchKnowledge, type Passage } from './knowledge'
@@ -132,12 +133,13 @@ export async function aiUnavailable(d: PipelineDeps, input: VisitorMessageInput,
   })
   await sendOnce(d, conv, once, 'reply:unavailable', unavailableText(conv.language), [])
   await once('unavailable:notified', async () => {
-    await d.notifyAdmins({
-      key: `ai-unavailable:${d.now().toISOString().slice(0, 10)}`,
-      title: 'The support chat can’t answer: your AI isn’t ready',
-      detail: `${why} Visitors see “The chat is unavailable right now”. Fix it in Settings → AI; Support settings show what is missing.`,
+    const key = `ai-unavailable:${d.now().toISOString().slice(0, 10)}`
+    await d.notifyAdmins((locale) => ({
+      key,
+      title: serverMessages.t('ntf_unready_title', locale),
+      detail: serverMessages.t('ntf_unready_detail', locale, { why }),
       href: `${SUPPORT_PAGE}/settings`,
-    })
+    }))
     return true
   })
 }

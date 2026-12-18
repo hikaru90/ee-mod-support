@@ -32,6 +32,8 @@ export const SUPPORT_TOOL_NAMES = [
   'support.sites_list',
   'support.site_create',
   'support.site_update',
+  'support.site_secret_reveal',
+  'support.site_secret_rotate',
   'support.style_get',
   'support.style_set',
   'support.knowledge_sources_get',

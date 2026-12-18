@@ -1,3 +1,4 @@
+import { InputProblem } from './server-messages'
 import type { DutyOverride, DutySlot, Weekday } from './types'
 
 /**
@@ -23,7 +24,7 @@ const LOOKAHEAD_DAYS = 8
 
 /** Minutes after midnight of HH:MM (`24:00` = 1440); throws on anything else. */
 export function minutesOf(hhmm: string): number {
-  if (!HHMM.test(hhmm)) throw new Error(`duty: "${hhmm}" is not a time of day (HH:MM, 00:00–24:00)`)
+  if (!HHMM.test(hhmm)) throw new InputProblem('in_time', { value: hhmm })
   const [h, m] = hhmm.split(':').map(Number)
   return h * 60 + m
 }
@@ -33,31 +34,31 @@ export function assertTimeZone(timeZone: string): void {
   try {
     new Intl.DateTimeFormat('en-US', { timeZone })
   } catch {
-    throw new Error(`duty: "${timeZone}" is not a known time zone (IANA, e.g. Europe/Berlin)`)
+    throw new InputProblem('in_zone', { value: timeZone })
   }
 }
 
 function assertDay(day: string): void {
   if (!DAY.test(day) || Number.isNaN(Date.parse(`${day}T00:00:00Z`)) || new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) !== day)
-    throw new Error(`duty: "${day}" is not a day (YYYY-MM-DD)`)
+    throw new InputProblem('in_day', { value: day })
 }
 
 /** A slot as the store and tools accept it: valid times, start before end, a known zone, weekday 1–7. */
 export function assertSlot(s: Pick<DutySlot, 'weekday' | 'start' | 'end' | 'timeZone' | 'personId'>): void {
-  if (!Number.isInteger(s.weekday) || s.weekday < 1 || s.weekday > 7) throw new Error(`duty: weekday ${s.weekday} is not 1 (Monday) … 7 (Sunday)`)
-  if (minutesOf(s.start) >= minutesOf(s.end)) throw new Error(`duty: a slot's start (${s.start}) must be before its end (${s.end})`)
-  if (s.start === '24:00') throw new Error('duty: a slot cannot start at 24:00')
+  if (!Number.isInteger(s.weekday) || s.weekday < 1 || s.weekday > 7) throw new InputProblem('in_weekday', { value: String(s.weekday) })
+  if (minutesOf(s.start) >= minutesOf(s.end)) throw new InputProblem('in_slot_order', { start: s.start, end: s.end })
+  if (s.start === '24:00') throw new InputProblem('in_slot_24')
   assertTimeZone(s.timeZone)
-  if (!s.personId) throw new Error('duty: a slot names no person')
+  if (!s.personId) throw new InputProblem('in_slot_person')
 }
 
 /** An override as the store and tools accept it: from ≤ to, both days, a known zone. */
 export function assertOverride(o: Pick<DutyOverride, 'from' | 'to' | 'timeZone' | 'personId'>): void {
   assertDay(o.from)
   assertDay(o.to)
-  if (o.from > o.to) throw new Error(`duty: an override's from (${o.from}) is after its to (${o.to})`)
+  if (o.from > o.to) throw new InputProblem('in_override_order', { from: o.from, to: o.to })
   assertTimeZone(o.timeZone)
-  if (!o.personId) throw new Error('duty: an override names no person')
+  if (!o.personId) throw new InputProblem('in_override_person')
 }
 
 type Local = { day: string; weekday: Weekday; minutes: number }

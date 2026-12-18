@@ -115,6 +115,20 @@ knowledge index refresh, on the module's tick.
 - Migration `0003_finish` (add-only): `conversation.email_asked_at`, `conversation.consent_at`,
   `rules.reply_from`, table `blocked_visitor`.
 
+## 0.2.1 (2026-12-18): contract-compatible, every server text in the reader's language
+
+- **0.2.0 kept the core's contract:** `support.site_secret_reveal` and `support.site_secret_rotate` are
+  registered again with their old input, and always refuse (`data_not_found`): sites have no secret any
+  more; a customer's chat is proven by the Cloud pass (an `instances` site). The conversation outputs
+  (`support.close`, `hand_back`, `take_over`, `conversations_list`, `conversation_get`) keep `identity` in
+  its old shape (`{ userId, email, name } | null`), always null (no chat has a signed identity); the
+  person as their instance states them is the new `visitorIdentity` (`{ email, name } | null`). The core
+  declares all three deprecated (core v0.6.6); they go after their window.
+- **Server-side language (coreApi ^1.12.0):** tool refusals (the caller's language, `toolLocale`), the
+  pages' 401/403/400 and action errors (`readerLocale`), the visitor API's errors (the chat page's `lang`,
+  else the reader's), the escalation push and the "AI not ready" notice (each person's own,
+  `personLocale`) come from `server-messages.ts`, en + de. `check:i18n` runs in the gate.
+
 ## Channels, 0.2.0 (2026-12-17)
 
 - **Removed (announced): the per-site identity-signing secret** — the secret shown on "Add website",

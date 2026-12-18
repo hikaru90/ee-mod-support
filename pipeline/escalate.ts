@@ -1,5 +1,7 @@
 import { notifyTarget, whoIsOnDuty, type NotifyTarget } from '../duty'
 import type { EscalationReason } from '../escalation'
+import { supportMessages } from '../messages'
+import { serverMessages } from '../server-messages'
 import type { Conversation, Duty } from '../types'
 import type { PipelineDeps } from './deps'
 import { formatWhen } from './text'
@@ -32,9 +34,11 @@ async function pushOnce(d: PipelineDeps, c: Conversation, escalatedAt: Date, tar
     return
   }
   if (!(await d.pipeline.recordNotice(c.id, escalatedAt, target.kind, target.personId, d.now()))) return
+  const locale = await d.localeOf(target.personId)
+  const tier = supportMessages.t(`support_tier_${c.tier}`, locale)
   await d.push(target.personId, {
-    title: target.kind === 'default' ? 'Support: nobody took this chat over' : 'Support: a customer needs a person',
-    body: `A ${c.tier} customer${c.area ? ` (${c.area})` : ''} is waiting in the support chat.`,
+    title: serverMessages.t(target.kind === 'default' ? 'ntf_push_default_title' : 'ntf_push_title', locale),
+    body: c.area ? serverMessages.t('ntf_push_body_area', locale, { tier, area: c.area }) : serverMessages.t('ntf_push_body', locale, { tier }),
     url: d.deskUrl(c.id),
     tag: `support-${c.id}`,
     requireInteraction: true,

@@ -16,6 +16,7 @@ import {
   type SiteView,
   type WhoView,
 } from '../../../../page-server'
+import { serverMessages } from '../../../../server-messages'
 
 /**
  * /m/support/settings: duty, rules, sites (a website's origins, an instances site's pass issuer, the
@@ -32,8 +33,8 @@ async function choices<T>(ctx: RegistryCall, attempted: string, tool: string): P
   }
 }
 
-export const load = (async ({ locals }) => {
-  const { ctx, admin } = await member(locals)
+export const load = (async ({ locals, request }) => {
+  const { ctx, admin, locale } = await member({ locals, request })
   const [readiness, duty, who, rules, sites, knowledge] = await Promise.all([
     run<ReadinessView>(ctx, 'support.ai_readiness', {}),
     run<DutyView>(ctx, 'support.duty_get', {}),
@@ -45,8 +46,8 @@ export const load = (async ({ locals }) => {
   // The pickers' choices (admin tools): the owner's booking pages, the Email module's senders.
   const [bookingPages, senders] = admin
     ? await Promise.all([
-        choices<{ pages: BookingPageView[] }>(ctx, 'Listing the booking pages', 'support.booking_pages'),
-        choices<{ senders: SenderView[] }>(ctx, 'Listing the email senders', 'support.reply_senders'),
+        choices<{ pages: BookingPageView[] }>(ctx, serverMessages.t('page_listing_booking', locale), 'support.booking_pages'),
+        choices<{ senders: SenderView[] }>(ctx, serverMessages.t('page_listing_senders', locale), 'support.reply_senders'),
       ])
     : [null, null]
   return { admin, me: ctx.principal.id, readiness, duty, who, rules, sites: sites.sites, knowledge, bookingPages, senders }
@@ -63,7 +64,7 @@ const orNull = (v: string) => (v.trim() === '' ? null : v.trim())
 export const actions = {
   /** support.duty_set: the default person and the weekly slots (the form's rows, slot-<n>-*). */
   duty: async ({ locals, request }) => {
-    const { ctx } = await member(locals)
+    const { ctx, locale } = await member({ locals, request })
     const form = await request.formData()
     const count = int(form, 'slots')
     const slots = Array.from({ length: Number.isInteger(count) ? count : 0 }, (_, i) => ({
@@ -73,28 +74,28 @@ export const actions = {
       end: field(form, `slot-${i}-end`),
       timeZone: field(form, `slot-${i}-tz`),
     })).filter((s) => s.personId !== '')
-    const out = await act('duty', 'Saving the duty', 'support.duty_set', { defaultPersonId: orNull(field(form, 'defaultPersonId')), slots }, ctx)
+    const out = await act('duty', 'support_attempted_duty', 'support.duty_set', { defaultPersonId: orNull(field(form, 'defaultPersonId')), slots }, ctx, locale)
     return out.ok ? { action: 'duty' as const, ok: true as const } : out.failure
   },
   /** support.duty_override add. */
   overrideAdd: async ({ locals, request }) => {
-    const { ctx } = await member(locals)
+    const { ctx, locale } = await member({ locals, request })
     const form = await request.formData()
     const add: Record<string, unknown> = { from: field(form, 'from'), to: field(form, 'to'), timeZone: field(form, 'timeZone') }
     const personId = orNull(field(form, 'personId'))
     if (personId) add.personId = personId
-    const out = await act('override', 'Changing who covers', 'support.duty_override', { add }, ctx)
+    const out = await act('override', 'support_attempted_override', 'support.duty_override', { add }, ctx, locale)
     return out.ok ? { action: 'override' as const, ok: true as const } : out.failure
   },
   /** support.duty_override remove. */
   overrideRemove: async ({ locals, request }) => {
-    const { ctx } = await member(locals)
-    const out = await act('override', 'Changing who covers', 'support.duty_override', { remove: field(await request.formData(), 'id') }, ctx)
+    const { ctx, locale } = await member({ locals, request })
+    const out = await act('override', 'support_attempted_override', 'support.duty_override', { remove: field(await request.formData(), 'id') }, ctx, locale)
     return out.ok ? { action: 'override' as const, ok: true as const } : out.failure
   },
   /** support.rules_set. */
   rules: async ({ locals, request }) => {
-    const { ctx } = await member(locals)
+    const { ctx, locale } = await member({ locals, request })
     const form = await request.formData()
     const input = {
       areas: lines(form, 'areas'),
@@ -105,30 +106,30 @@ export const actions = {
       pickupMinutes: int(form, 'pickupMinutes'),
       replyFrom: orNull(field(form, 'replyFrom')),
     }
-    const out = await act('rules', 'Saving the rules', 'support.rules_set', input, ctx)
+    const out = await act('rules', 'support_attempted_rules', 'support.rules_set', input, ctx, locale)
     return out.ok ? { action: 'rules' as const, ok: true as const } : out.failure
   },
   /** support.site_create: a website (name, origins) or the instances channel (name, pass issuer). */
   siteCreate: async ({ locals, request }) => {
-    const { ctx } = await member(locals)
+    const { ctx, locale } = await member({ locals, request })
     const form = await request.formData()
     const kind = field(form, 'kind')
     const input = kind === 'instances' ? { name: field(form, 'name'), kind, passIssuer: field(form, 'passIssuer') } : { name: field(form, 'name'), kind, allowedOrigins: lines(form, 'origins') }
-    const out = await act<{ site: SiteView }>('siteCreate', 'Adding the site', 'support.site_create', input, ctx)
+    const out = await act<{ site: SiteView }>('siteCreate', 'support_attempted_site_create', 'support.site_create', input, ctx, locale)
     return out.ok ? { action: 'siteCreate' as const, ok: true as const, siteId: out.value.site.id } : out.failure
   },
   /** support.site_update: the name, and a website's origins or an instances site's pass issuer. */
   siteUpdate: async ({ locals, request }) => {
-    const { ctx } = await member(locals)
+    const { ctx, locale } = await member({ locals, request })
     const form = await request.formData()
     const siteId = field(form, 'siteId')
     const input = form.has('passIssuer') ? { siteId, name: field(form, 'name'), passIssuer: field(form, 'passIssuer') } : { siteId, name: field(form, 'name'), allowedOrigins: lines(form, 'origins') }
-    const out = await act('siteUpdate', 'Saving the site', 'support.site_update', input, ctx)
+    const out = await act('siteUpdate', 'support_attempted_site_update', 'support.site_update', input, ctx, locale)
     return out.ok ? { action: 'siteUpdate' as const, ok: true as const } : out.failure
   },
   /** support.style_set: the whole form; an empty colour is the brand's. */
   style: async ({ locals, request }) => {
-    const { ctx } = await member(locals)
+    const { ctx, locale } = await member({ locals, request })
     const form = await request.formData()
     const style = {
       accentColor: form.get('brandAccent') === 'on' ? null : field(form, 'accentColor'),
@@ -139,15 +140,15 @@ export const actions = {
       greeting: field(form, 'greeting'),
       suggestedQuestions: lines(form, 'suggestedQuestions'),
     }
-    const out = await act('style', 'Saving the look', 'support.style_set', { siteId: field(form, 'siteId'), style }, ctx)
+    const out = await act('style', 'support_attempted_style', 'support.style_set', { siteId: field(form, 'siteId'), style }, ctx, locale)
     return out.ok ? { action: 'style' as const, ok: true as const } : out.failure
   },
   /** support.knowledge_sources_set. */
   knowledge: async ({ locals, request }) => {
-    const { ctx } = await member(locals)
+    const { ctx, locale } = await member({ locals, request })
     const form = await request.formData()
     const input = { websitePages: form.get('websitePages') === 'on', driveFolderId: orNull(field(form, 'driveFolderId')), wikiPages: lines(form, 'wikiPages') }
-    const out = await act('knowledge', 'Saving the knowledge sources', 'support.knowledge_sources_set', input, ctx)
+    const out = await act('knowledge', 'support_attempted_knowledge', 'support.knowledge_sources_set', input, ctx, locale)
     return out.ok ? { action: 'knowledge' as const, ok: true as const } : out.failure
   },
 } satisfies Actions

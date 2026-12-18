@@ -8,6 +8,7 @@ import {
   extractChatContent,
   hubServices,
   notificationsOf,
+  personLocale,
   presenceOf,
   type OfficialModuleContext,
   type RegistryCall,
@@ -175,10 +176,11 @@ export async function pipelineDeps(): Promise<PipelineDeps> {
     emit: (type, payload) => ctx.events.emit(type, payload),
     push: (personId, payload) => ctx.push.toPerson(personId, payload),
     aiReadiness: () => aiReadinessOf(ctx).check([...SUPPORT_AI_SLOTS]),
+    localeOf: (personId) => personLocale(personId),
     notifyAdmins: async (notice) => {
       const admins = (await ctx.people.members()).filter((m) => m.roles.includes('admin'))
       if (!admins.length) throw new Error('support: the company has no admin to tell that its AI is not ready')
-      for (const a of admins) await notificationsOf(ctx).notify(a.id, notice)
+      for (const a of admins) await notificationsOf(ctx).notify(a.id, notice(await personLocale(a.id)))
     },
     isAway: async (personId) => (await presenceOf(ctx).tracker()).get(personId).doNotDisturb,
     createContact: async ({ name, email, why }) => {

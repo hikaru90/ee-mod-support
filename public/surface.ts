@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { definePublicSurface, sseResponse, type ModuleMember, type PublicRequestEvent, type PublicSurface } from 'eigen-sdk/official'
+import { definePublicSurface, readerLocale, sseResponse, type Locale, type ModuleMember, type PublicRequestEvent, type PublicSurface } from 'eigen-sdk/official'
+import { serverMessages, type ServerMessageKey, type ServerParams } from '../server-messages'
 import { reachesPerson } from '../escalation'
 import type { Feed, VisitorEvent } from '../feed'
 import type { OnVisitorMessage } from '../pipeline'
@@ -65,19 +66,33 @@ const SSE_PING_MS = 25_000
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } })
-const fail = (status: number, error: string) => json(status, { error })
+/** What a visitor is refused, before it is written in their language. */
+type Problem = { problem: true; status: number; key: ServerMessageKey; params: ServerParams; why?: { key: ServerMessageKey; params: ServerParams } }
+const problem = (status: number, key: ServerMessageKey, params: ServerParams = {}): Problem => ({ problem: true, status, key, params })
+const isProblem = (v: unknown): v is Problem => typeof v === 'object' && v !== null && (v as Problem).problem === true
+const answer = (p: Problem, locale: Locale) => json(p.status, { error: serverMessages.t(p.key, locale, p.params) })
+const fail = (status: number, key: ServerMessageKey, locale: Locale, params: ServerParams = {}) => answer(problem(status, key, params), locale)
+
+/**
+ * The visitor's language: the chat page's `lang` (the widget passes the page's or browser's language,
+ * and the page passes it on to every API call), else the reader's (their language cookie, else the company's).
+ */
+const visitorLanguage = async (event: { url: URL; request: Request }): Promise<Locale> => {
+  const lang = event.url.searchParams.get('lang')
+  return lang ? visitorLocale(lang) : readerLocale({ request: event.request })
+}
 
 const siteParam = (url: URL) => url.searchParams.get('site')
 
-async function readBody<T>(request: Request, schema: z.ZodType<T>): Promise<T | Response> {
+async function readBody<T>(request: Request, schema: z.ZodType<T>, locale: Locale): Promise<T | Response> {
   let raw: unknown
   try {
     raw = await request.json()
   } catch {
-    return fail(400, 'The body is not JSON.')
+    return fail(400, 'pub_not_json', locale)
   }
   const parsed = schema.safeParse(raw)
-  return parsed.success ? parsed.data : fail(400, parsed.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; '))
+  return parsed.success ? parsed.data : fail(400, 'pub_bad_body', locale, { fields: [...new Set(parsed.error.issues.map((i) => i.path.join('.') || 'body'))].join(', ') })
 }
 
 const sessionBody = z.object({}).strict()
@@ -88,8 +103,6 @@ const messageBody = z
   .strict()
 // consent: the page sends it only from the form under the consent line (plan §2.4).
 const emailBody = z.object({ email: z.string().trim().max(320).pipe(z.email()), consent: z.literal(true) }).strict()
-const REFUSED = 'This chat is not available right now.'
-const NO_CUSTOMERS_CHANNEL = 'This support instance has no customers channel yet; add one in Support settings.'
 const passParam = (url: URL) => url.searchParams.get('pass')
 const LANG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/
 
@@ -133,36 +146,42 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
    * The site a request names; a pass with no site goes to the one `instances` site (an instance's widget
    * carries no site id). A Response when there is none: a request with neither site nor pass is refused.
    */
-  async function siteOf(url: URL): Promise<Site | Response> {
+  async function siteOf(url: URL): Promise<Site | Problem> {
     const id = siteParam(url)
     if (id) {
       const site = id.length > 100 ? null : await (await deps()).store.site(id)
-      return site ?? fail(404, 'No such site.')
+      return site ?? problem(404, 'pub_no_site')
     }
-    if (!passParam(url)) return fail(404, 'No such site.')
+    if (!passParam(url)) return problem(404, 'pub_no_site')
     const site = (await (await deps()).store.sites()).find((s) => s.kind === 'instances')
-    return site ?? fail(404, NO_CUSTOMERS_CHANNEL)
+    return site ?? problem(404, 'pub_no_customers_channel')
   }
 
   /** An instances site's pass from `?pass=`, verified; null on a website. A Response when it doesn't verify. */
-  async function passFor(d: VisitorDeps, site: Site, url: URL): Promise<SupportPass | null | Response> {
+  async function passFor(d: VisitorDeps, site: Site, url: URL): Promise<SupportPass | null | Problem> {
     if (site.kind === 'website') return null
     if (!site.passIssuer) throw new Error(`support: instances site ${site.id} has no pass issuer`)
     const check = await verifyPass(passParam(url), site.passIssuer, d.passKeys, d.now())
-    return check.ok ? check.pass : fail(403, `This chat is for eigenEnterprise customers and needs a valid pass from your instance: ${check.reason}.`)
+    return check.ok ? check.pass : { ...problem(403, 'pub_needs_pass'), why: check.why }
   }
 
   /** The site, pass and visitor every API call needs; a Response when one is missing or the visitor is refused. */
-  async function visitorCall(event: PublicRequestEvent): Promise<{ d: VisitorDeps; site: Site; token: string; pass: SupportPass | null } | Response> {
+  async function visitorCall(event: PublicRequestEvent): Promise<{ d: VisitorDeps; site: Site; token: string; pass: SupportPass | null; locale: Locale } | Response> {
+    const locale = await visitorLanguage(event)
     const site = await siteOf(event.url)
-    if (site instanceof Response) return site
+    if (isProblem(site)) return refuse(site, locale)
     const d = await deps()
     const pass = await passFor(d, site, event.url)
-    if (pass instanceof Response) return pass
+    if (isProblem(pass)) return refuse(pass, locale)
     const token = event.visitor.visitorToken
-    if (!token) return fail(401, 'Start a session first (POST /api/session).')
-    if (await refused(d, token)) return fail(403, REFUSED)
-    return { d, site, token, pass }
+    if (!token) return fail(401, 'pub_start_session', locale)
+    if (await refused(d, token)) return fail(403, 'pub_unavailable', locale)
+    return { d, site, token, pass, locale }
+  }
+
+  /** A refusal in the visitor's language; a pass refusal says why in the same language. */
+  function refuse(p: Problem, locale: Locale): Response {
+    return p.why ? fail(p.status, p.key, locale, { reason: serverMessages.t(p.why.key, locale, p.why.params) }) : answer(p, locale)
   }
 
   /** Whether the visitor is refused after spam/abuse (stored, plan §4.3). */
@@ -179,10 +198,10 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
   /** Who may frame the page and call the API: a website's own origins; an instances site's verified pass's (none without one). */
   async function originsFor(url: URL): Promise<readonly string[]> {
     const site = await siteOf(url)
-    if (site instanceof Response) return []
+    if (isProblem(site)) return []
     if (site.kind === 'website') return site.allowedOrigins
     const pass = await passFor(await deps(), site, url)
-    return pass && !(pass instanceof Response) ? pass.origins : []
+    return pass && !isProblem(pass) ? pass.origins : []
   }
 
   /** Runs the pipeline without holding the visitor's request; a failure is logged loudly (ids only, never text). */
@@ -202,18 +221,21 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
         pattern: '/chat',
         kind: 'page',
         handlers: {
-          GET: async ({ url }) => {
+          GET: async (event) => {
+            const { url } = event
+            const locale = await visitorLanguage(event)
+            const text = (status: number, key: ServerMessageKey, params: ServerParams = {}) =>
+              new Response(serverMessages.t(key, locale, params), { status, headers: { 'content-type': 'text/plain; charset=utf-8' } })
             const site = await siteOf(url)
-            if (site instanceof Response)
-              return new Response(((await site.json()) as { error: string }).error, { status: site.status, headers: { 'content-type': 'text/plain; charset=utf-8' } })
+            if (isProblem(site)) return text(site.status, site.key, site.params)
             const d = await deps()
             const pass = await passFor(d, site, url)
-            if (pass instanceof Response) return new Response('This chat needs a valid pass from your eigenEnterprise instance.', { status: 403, headers: { 'content-type': 'text/plain; charset=utf-8' } })
+            if (isProblem(pass)) return text(403, 'pub_needs_pass_page')
             const rules = await d.store.rules()
             const nonce = randomBytes(18).toString('base64')
             // Parents whose postMessage is believed: the website's origins, or the verified pass's.
             const parents = pass ? pass.origins : site.allowedOrigins
-            const html = renderChatPage({ site: await lookOf(d, site), parents, locale: visitorLocale(url.searchParams.get('lang')), retentionMonths: rules.retentionMonths, nonce })
+            const html = renderChatPage({ site: await lookOf(d, site), parents, locale, retentionMonths: rules.retentionMonths, nonce })
             return new Response(html, {
               headers: {
                 'content-type': 'text/html; charset=utf-8',
@@ -229,12 +251,14 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
         pattern: '/api/look',
         kind: 'endpoint',
         handlers: {
-          GET: async ({ url }) => {
+          GET: async (event) => {
+            const { url } = event
+            const locale = await visitorLanguage(event)
             const found = await siteOf(url)
-            if (found instanceof Response) return found
+            if (isProblem(found)) return refuse(found, locale)
             const d = await deps()
             const pass = await passFor(d, found, url)
-            if (pass instanceof Response) return pass
+            if (isProblem(pass)) return refuse(pass, locale)
             const s = (await lookOf(d, found)).style
             return json(200, { position: s.position, launcherIcon: s.launcherIcon, accentColor: s.accentColor, radius: s.radius, botName: s.botName })
           },
@@ -245,14 +269,15 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
         kind: 'endpoint',
         handlers: {
           POST: async (event) => {
+            const locale = await visitorLanguage(event)
             const site = await siteOf(event.url)
-            if (site instanceof Response) return site
-            const body = await readBody(event.request, sessionBody)
+            if (isProblem(site)) return refuse(site, locale)
+            const body = await readBody(event.request, sessionBody, locale)
             if (body instanceof Response) return body
             const d = await deps()
             const pass = await passFor(d, site, event.url)
-            if (pass instanceof Response) return pass
-            if (event.visitor.visitorToken && (await refused(d, event.visitor.visitorToken))) return fail(403, REFUSED)
+            if (isProblem(pass)) return refuse(pass, locale)
+            if (event.visitor.visitorToken && (await refused(d, event.visitor.visitorToken))) return fail(403, 'pub_unavailable', locale)
             const token = event.visitor.visitorToken ?? d.newVisitorToken()
             const c = await d.store.openConversationOf(site.id, visitorSessionOf(token))
             const headers = { [VISITOR_HEADER]: token }
@@ -274,10 +299,10 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
           POST: async (event) => {
             const call = await visitorCall(event)
             if (call instanceof Response) return call
-            const { d, site, token, pass } = call
-            const body = await readBody(event.request, messageBody)
+            const { d, site, token, pass, locale } = call
+            const body = await readBody(event.request, messageBody, locale)
             if (body instanceof Response) return body
-            if (!pass && body.person) return fail(400, 'person: a website chat is anonymous; only an eigenEnterprise instance sends the person.')
+            if (!pass && body.person) return fail(400, 'pub_person_anonymous', locale)
             const at = d.now()
             const session = visitorSessionOf(token)
             let c = await d.store.openConversationOf(site.id, session)
@@ -325,13 +350,13 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
           POST: async (event) => {
             const call = await visitorCall(event)
             if (call instanceof Response) return call
-            const { d, site, token } = call
+            const { d, site, token, locale } = call
             const c = await d.store.openConversationOf(site.id, visitorSessionOf(token))
-            if (!c) return fail(409, 'Write a message first.')
+            if (!c) return fail(409, 'pub_write_first', locale)
             // The tier the conversation was verified with; nothing the visitor sends now changes it.
-            if (!reachesPerson(c.tier)) return fail(403, 'A person is not available for this chat.')
+            if (!reachesPerson(c.tier)) return fail(403, 'pub_no_person', locale)
             const last = (await d.store.messages(c.id)).filter((m) => m.author === 'visitor').at(-1)
-            if (!last) return fail(409, 'Write a message first.')
+            if (!last) return fail(409, 'pub_write_first', locale)
             runPipeline(d, { conversationId: c.id, messageId: last.id, talkToPerson: true })
             return json(202, { asked: true })
           },
@@ -344,11 +369,11 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
           POST: async (event) => {
             const call = await visitorCall(event)
             if (call instanceof Response) return call
-            const { d, site, token } = call
-            const body = await readBody(event.request, emailBody)
+            const { d, site, token, locale } = call
+            const body = await readBody(event.request, emailBody, locale)
             if (body instanceof Response) return body
             const c = await d.store.openConversationOf(site.id, visitorSessionOf(token))
-            if (!c) return fail(409, 'Write a message first.')
+            if (!c) return fail(409, 'pub_write_first', locale)
             const next = await d.store.updateConversation(c.id, { email: body.email, consentAt: c.consentAt ?? d.now() })
             // The contact is made off the request (only when the bot had asked, pipeline/run.ts contactOnConsent).
             void Promise.resolve()
@@ -365,9 +390,9 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
           GET: async (event) => {
             const call = await visitorCall(event)
             if (call instanceof Response) return call
-            const { d, site, token } = call
+            const { d, site, token, locale } = call
             const c = await d.store.openConversationOf(site.id, visitorSessionOf(token))
-            if (!c) return fail(409, 'Write a message first.')
+            if (!c) return fail(409, 'pub_write_first', locale)
             return sseResponse(event.request.signal, (send, close) => {
               let off = () => {}
               const ping = setInterval(() => send({ event: 'ping', data: '' }), SSE_PING_MS)

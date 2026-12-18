@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { toolErrorCode, type ToolContext, type ToolDescriptor } from 'eigen-sdk/official'
-import { bindTestHost, memoryAiReadiness } from 'eigen-sdk/official/test-kernel'
+import { bindTestHost, bindTestReaderLocale, memoryAiReadiness } from 'eigen-sdk/official/test-kernel'
 import { supportManifest } from './manifest'
 import { InMemorySupportStore } from './memory-store'
 import { conversation, instancesSite, site } from './store-contract'
@@ -27,6 +27,7 @@ let aiBroken: Partial<Record<'decision' | 'chat' | 'embedding', string>>
 bindTestHost()
 
 beforeEach(() => {
+  bindTestReaderLocale('en')
   store = new InMemorySupportStore()
   emitted = []
   filed = []
@@ -110,7 +111,7 @@ describe('the desk', () => {
     )
     const onI = (await run('support.conversations_list', ANNA, { siteIds: ['i'] })).conversations
     expect(onI.map((x: { id: string }) => x.id)).toEqual([customer.id])
-    expect(onI[0]).toMatchObject({ companyName: 'Acme', plan: 'pro', company: 'co_1', box: 'box_1', identity: { name: 'Pia', email: 'p@acme.de' } })
+    expect(onI[0]).toMatchObject({ companyName: 'Acme', plan: 'pro', company: 'co_1', box: 'box_1', identity: null, visitorIdentity: { name: 'Pia', email: 'p@acme.de' } })
     expect((await run('support.conversations_list', ANNA, { siteIds: ['s'] })).conversations.map((x: { id: string }) => x.id)).toEqual([web.id])
   })
 
@@ -349,5 +350,39 @@ describe('rules: the booking page and the reply sender are picked from what exis
     await refused(run('support.rules_set', ADA, { bookingPageId: 'bp-off' }), 'invalid_input', /switched off/)
     await refused(run('support.rules_set', ADA, { replyFrom: 'other@k.de' }), 'invalid_input', /senders/)
     expect(await run('support.rules_set', ADA, { bookingPageId: 'bp-owner', replyFrom: 'help@k.de' })).toMatchObject({ bookingPageId: 'bp-owner', replyFrom: 'help@k.de' })
+  })
+})
+
+describe('the removed per-site secret (0.2.1, contract-compatible)', () => {
+  it('site_secret_reveal and site_secret_rotate stay registered and refuse, in the caller’s language, changing nothing', async () => {
+    await store.addSite(site('s'))
+    const before = JSON.stringify(await store.sites())
+    for (const name of ['support.site_secret_reveal', 'support.site_secret_rotate']) {
+      await refused(run(name, ADA, { siteId: 's' }), 'data_not_found', /no secret any more.*kind instances/)
+      bindTestReaderLocale('en', { people: { ada: 'de' } })
+      await refused(run(name, ADA, { siteId: 's' }), 'data_not_found', /kein Geheimnis mehr/)
+      bindTestReaderLocale('en')
+    }
+    expect(JSON.stringify(await store.sites())).toBe(before)
+    expect(emitted).toEqual([])
+  })
+
+  it('identity keeps its old place, always null; the instance’s stated person is visitorIdentity', async () => {
+    await seeded({ state: 'with_person', holderId: 'anna', tier: 'pro', identity: { email: 'p@acme.de', name: 'Pia' } })
+    const { conversations } = await run('support.conversations_list', ANNA, {})
+    expect(conversations[0]).toMatchObject({ identity: null, visitorIdentity: { email: 'p@acme.de', name: 'Pia' } })
+    const closed = await run('support.close', ANNA, { conversationId: conversations[0].id })
+    expect(closed.conversation).toMatchObject({ identity: null, visitorIdentity: { name: 'Pia' } })
+  })
+})
+
+describe('refusals in the reader’s language', () => {
+  it('a person reads their own language; an agent reads the company’s', async () => {
+    bindTestReaderLocale('en', { people: { anna: 'de' }, company: 'de' })
+    await refused(run('support.close', ANNA, { conversationId: 'nope' }), 'data_not_found', /Kein Support-Chat nope/)
+    await refused(run('support.take_over', AGENT, { conversationId: 'nope' }), 'permission_denied', /Nur ein Mensch/)
+    await refused(run('support.duty_set', ADA, { defaultPersonId: null, slots: [{ weekday: 1, start: '14:00', end: '09:00', timeZone: 'Europe/Berlin', personId: 'anna' }] }), 'invalid_input', /must be before its end/)
+    bindTestReaderLocale('en', { people: { ada: 'de' } })
+    await refused(run('support.duty_set', ADA, { defaultPersonId: null, slots: [{ weekday: 1, start: '14:00', end: '09:00', timeZone: 'Europe/Berlin', personId: 'anna' }] }), 'invalid_input', /muss vor seinem Ende/)
   })
 })

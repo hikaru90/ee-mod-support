@@ -1,4 +1,4 @@
-import type { AiReadiness, DecisionKindSpec, ModuleDecisionResult, ModuleNoticeInput, PushPayload } from 'eigen-sdk/official'
+import type { AiReadiness, DecisionKindSpec, Locale, ModuleDecisionResult, ModuleNoticeInput, PushPayload } from 'eigen-sdk/official'
 import type { VisitorEvent } from '../feed'
 import type { SupportEvent, SupportStore } from '../types'
 import type { PipelineStore } from './store'
@@ -28,6 +28,8 @@ export type PipelineDeps = {
   emit: (type: SupportEvent, payload: Record<string, unknown>) => Promise<void>
   /** Push to a member's devices (Notifications); null when they have no device. */
   push: (personId: string, payload: PushPayload) => Promise<unknown>
+  /** The language a member reads the app in (personLocale): what is pushed to them is written in it. */
+  localeOf: (personId: string) => Promise<Locale>
   /** Whether a member counts as away (do-not-disturb, Messages' presence). */
   isAway: (personId: string) => Promise<boolean>
   /** Contacts' contacts.create, as the company (owner principal, via module). */
@@ -44,6 +46,6 @@ export type PipelineDeps = {
   deskUrl: (conversationId: string) => string
   /** Whether the company's AI slots Support needs resolve now (aiReadinessOf(ctx).check, no model call). */
   aiReadiness: () => Promise<AiReadiness>
-  /** A bell notice (notificationsOf(ctx)) to every admin of the company; throws when there is none. */
-  notifyAdmins: (notice: ModuleNoticeInput) => Promise<void>
+  /** A bell notice (notificationsOf(ctx)) to every admin of the company, each in their language; throws when there is none. */
+  notifyAdmins: (notice: (locale: Locale) => ModuleNoticeInput) => Promise<void>
 }

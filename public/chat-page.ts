@@ -152,7 +152,8 @@ const base = location.pathname.replace(/\/chat$/, '')
 let pass = null
 let person = null
 // Every call names the site; on an instances site also the pass the parent sent (postMessage only).
-const q = () => '?site=' + encodeURIComponent(cfg.site) + (pass ? '&pass=' + encodeURIComponent(pass) : '')
+// lang: the visitor's language, so the API's errors read in it too.
+const q = () => '?site=' + encodeURIComponent(cfg.site) + (pass ? '&pass=' + encodeURIComponent(pass) : '') + '&lang=' + encodeURIComponent(document.documentElement.lang)
 const KEY = 'ee-support:' + cfg.site
 const $ = (id) => document.getElementById(id)
 const log = $('log')

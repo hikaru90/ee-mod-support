@@ -48,7 +48,7 @@
     return `${resolve('/m/support')}${s ? `?${s}` : ''}`
   }
 
-  const who = (c: ConversationView) => c.identity?.name ?? c.identity?.email ?? c.email ?? TIER[c.tier]()
+  const who = (c: ConversationView) => c.visitorIdentity?.name ?? c.visitorIdentity?.email ?? c.email ?? TIER[c.tier]()
   const author = (msg: MessageView, people: Record<string, string>) =>
     msg.author === 'person' ? (people[msg.personId ?? ''] ?? msg.personId ?? '') : msg.author === 'bot' ? m.support_author_bot() : m.support_author_visitor()
 </script>
@@ -130,7 +130,7 @@
             <h2 class="text-base font-medium">{who(c)}</h2>
             <p class="text-xs text-muted-foreground">{TIER[c.tier]()} · {STATE[c.state]()}{c.area ? ` · ${c.area}` : ''}{c.mood ? ` · ${MOOD[c.mood]()}` : ''}</p>
             {#if c.companyName}<p class="text-xs text-muted-foreground" data-testid="support-company-detail">{m.support_company({ company: c.companyName, plan: c.plan ? PLAN[c.plan]() : '' })}</p>{/if}
-            {#if c.identity?.name}<p class="text-xs text-muted-foreground">{m.support_identity({ name: c.identity.name })}</p>{/if}
+            {#if c.visitorIdentity?.name}<p class="text-xs text-muted-foreground">{m.support_identity({ name: c.visitorIdentity.name })}</p>{/if}
             {#if c.email}<p class="text-xs text-muted-foreground">{m.support_visitor_email({ email: c.email })}</p>{/if}
             {#if c.consentAt}<p class="text-xs text-muted-foreground">{m.support_visitor_consent({ when: when(c.consentAt) })}</p>{/if}
           </div>

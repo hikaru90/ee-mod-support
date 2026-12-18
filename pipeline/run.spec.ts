@@ -33,6 +33,8 @@ let writeText: string
 let published: Array<{ c: string; e: VisitorEvent }>
 let emitted: Array<{ type: SupportEvent; payload: Record<string, unknown> }>
 let pushed: Array<{ to: string; title: string }>
+let pushedBodies: string[]
+let locales: Record<string, 'en' | 'de'>
 let contacts: Array<{ name: string; email: string }>
 let away: Set<string>
 let now: Date
@@ -50,6 +52,8 @@ beforeEach(async () => {
   published = []
   emitted = []
   pushed = []
+  pushedBodies = []
+  locales = {}
   contacts = []
   away = new Set()
   now = NOW
@@ -71,7 +75,10 @@ beforeEach(async () => {
     embed: async (inputs) => inputs.map(embedOf),
     publish: async (c, e) => void published.push({ c, e }),
     emit: async (type, payload) => void emitted.push({ type, payload }),
-    push: async (to, p) => void pushed.push({ to, title: p.title }),
+    push: async (to, p) => {
+      pushed.push({ to, title: p.title })
+      pushedBodies.push(p.body)
+    },
     isAway: async (id) => away.has(id),
     createContact: async (c) => void contacts.push({ name: c.name, email: c.email }),
     bookingLink: async (id) => `https://k.de/book/${id}`,
@@ -82,7 +89,8 @@ beforeEach(async () => {
     },
     deskUrl: (id) => `/m/support?conversation=${id}`,
     aiReadiness: () => memoryAiReadiness().check(['decision', 'chat', 'embedding']),
-    notifyAdmins: async (n) => void notices.push(n),
+    localeOf: async (id) => locales[id] ?? 'en',
+    notifyAdmins: async (n) => void notices.push(n('en')),
   }
   await store.addSite(site('s1'))
   await store.setRules({ ...(await store.rules()), areas: ['billing', 'product'], docsUrl: 'https://k.de/docs', bookingPageId: 'bp1' })
@@ -275,6 +283,14 @@ describe('escalation (pro only)', () => {
     expect(await botTexts(c)).toEqual(['I’ve asked a person from our team to take over. They’ll join this chat shortly.'])
     expect(contacts).toEqual([])
     expect(written).toEqual([])
+  })
+
+  it('the push is written in the language of the person pushed', async () => {
+    locales = { anna: 'de' }
+    const { c, m } = await chat(pro)
+    await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: true })
+    expect(pushed).toEqual([{ to: 'anna', title: 'Support: ein Kunde braucht einen Menschen' }])
+    expect(pushedBodies).toEqual(['Ein Kunde (Pro) wartet im Support-Chat.'])
   })
 
   it('do-not-disturb counts as away: the default person is pushed', async () => {

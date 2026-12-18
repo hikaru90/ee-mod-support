@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { error, fail } from '@sveltejs/kit'
-import { pageHost, toolErrorCode, type PageErrorReport, type RegistryCall } from 'eigen-sdk/official'
+import { pageHost, readerLocale, toolErrorCode, type Locale, type PageErrorReport, type RegistryCall } from 'eigen-sdk/official'
+import { supportMessages, type SupportMessageKey } from './messages'
+import { serverMessages } from './server-messages'
 import type { ModuleRequestEvent } from 'eigen-sdk/official/ui/types'
 
 /**
@@ -9,11 +11,16 @@ import type { ModuleRequestEvent } from 'eigen-sdk/official/ui/types'
  * the CLI, MCP and the agent do exactly what they do.
  */
 
-export async function member(locals: ModuleRequestEvent['locals']): Promise<{ ctx: RegistryCall; admin: boolean }> {
-  if (!locals.user) error(401, 'Sign in to see Support.')
+/** The request a page's load or action answers: its reader's language comes from it (readerLocale). */
+export type PageEvent = { request: Request; locals: ModuleRequestEvent['locals'] }
+
+export async function member(event: PageEvent): Promise<{ ctx: RegistryCall; admin: boolean; locale: Locale }> {
+  const { locals } = event
+  const locale = await readerLocale(event)
+  if (!locals.user) error(401, serverMessages.t('page_sign_in', locale))
   const m = await pageHost().member(locals.user.id)
-  if (!m) error(403, 'Only a member of this company sees its support chats.')
-  return { ctx: { principal: { id: m.id, kind: 'human', roles: m.roles }, requestId: randomUUID() }, admin: m.admin }
+  if (!m) error(403, serverMessages.t('page_members_only', locale))
+  return { ctx: { principal: { id: m.id, kind: 'human', roles: m.roles }, requestId: randomUUID() }, admin: m.admin, locale }
 }
 
 export async function run<T>(ctx: RegistryCall, tool: string, input: Record<string, unknown>): Promise<T> {
@@ -26,12 +33,12 @@ const refused = (action: string, attempted: string, tool: string, input: Record<
 type Done<T> = { ok: true; value: T } | { ok: false; failure: ReturnType<typeof refused> }
 
 /** An action's tool call: a refusal (its message says what to do) is shown; anything else is a crash. */
-export async function act<T>(action: string, attempted: string, tool: string, input: Record<string, unknown>, ctx: RegistryCall): Promise<Done<T>> {
+export async function act<T>(action: string, attempted: SupportMessageKey, tool: string, input: Record<string, unknown>, ctx: RegistryCall, locale: Locale): Promise<Done<T>> {
   try {
     return { ok: true, value: await run<T>(ctx, tool, input) }
   } catch (err) {
     if (toolErrorCode(err) === null) throw err
-    return { ok: false, failure: refused(action, attempted, tool, input, err as Error) }
+    return { ok: false, failure: refused(action, supportMessages.t(attempted, locale), tool, input, err as Error) }
   }
 }
 
@@ -56,7 +63,7 @@ export type ConversationView = {
   id: string
   siteId: string
   tier: 'visitor' | 'user' | 'pro'
-  identity: { email: string | null; name: string | null } | null
+  visitorIdentity: { email: string | null; name: string | null } | null
   email: string | null
   company: string | null
   companyName: string | null

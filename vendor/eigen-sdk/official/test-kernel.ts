@@ -1145,3 +1145,23 @@ export function memoryAiReadiness(broken: Partial<Record<AiSlot, string>> = {}):
     },
   }
 }
+
+// ── module i18n on the server (appended, coreApi 1.12.0): a fixed reader language (reader-locale.ts) ─────
+import type { Locale } from './i18n'
+import { bindReaderLocaleHost } from './reader-locale'
+
+/**
+ * Binds the reader-locale host for a spec: every request, tool caller and person reads `locale`
+ * unless `people` names theirs (a request's `locals.user.id`, a tool principal's id); agents,
+ * co-workers, services and `companyLocale()` read `company` (default: `locale`).
+ */
+export function bindTestReaderLocale(locale: Locale, o: { people?: Record<string, Locale>; company?: Locale } = {}): void {
+  const company = o.company ?? locale
+  const person = (id: string | undefined) => (id !== undefined ? o.people?.[id] : undefined) ?? locale
+  bindReaderLocaleHost({
+    request: async (event) => person((event.locals as { user?: { id?: string } | null } | undefined)?.user?.id ?? undefined),
+    principal: async (p) => (p.kind === 'human' ? person(p.id) : company),
+    person: async (id) => person(id),
+    company: async () => company,
+  })
+}
