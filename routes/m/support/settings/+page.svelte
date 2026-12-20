@@ -144,13 +144,13 @@
                 <Input aria-label={m.support_duty_start()} class="w-24" name={`slot-${i}-start`} bind:value={row.start} />
                 <Input aria-label={m.support_duty_end()} class="w-24" name={`slot-${i}-end`} bind:value={row.end} />
                 <Input aria-label={m.support_duty_tz()} class="w-44" name={`slot-${i}-tz`} bind:value={row.timeZone} />
-                <Button type="button" size="sm" variant="ghost" onclick={() => removeRow(i)}>{m.support_duty_remove()}</Button>
+                <Button type="button" variant="ghost" onclick={() => removeRow(i)}>{m.support_duty_remove()}</Button>
               </li>
             {/each}
           </ul>
           <div class="flex gap-2">
-            <Button type="button" size="sm" variant="outline" onclick={addRow} data-testid="support-add-slot">{m.support_duty_add_slot()}</Button>
-            <Button type="submit" size="sm" data-testid="support-save-duty">{m.support_save()}</Button>
+            <Button type="button" variant="outline" onclick={addRow} data-testid="support-add-slot">{m.support_duty_add_slot()}</Button>
+            <Button type="submit" data-testid="support-save-duty">{m.support_save()}</Button>
           </div>
           {@render savedNote('duty')}
         </form>
@@ -169,7 +169,7 @@
               {#if data.admin || o.personId === data.me}
                 <form method="post" action="?/overrideRemove" use:enhance>
                   <input type="hidden" name="id" value={o.id} />
-                  <Button type="submit" size="sm" variant="ghost">{m.support_duty_remove()}</Button>
+                  <Button type="submit" variant="ghost">{m.support_duty_remove()}</Button>
                 </form>
               {/if}
             </li>
@@ -184,7 +184,7 @@
           <div class="space-y-1"><Label for="from">{m.support_override_from()}</Label><Input id="from" type="date" name="from" required /></div>
           <div class="space-y-1"><Label for="to">{m.support_override_to()}</Label><Input id="to" type="date" name="to" required /></div>
           <input type="hidden" name="timeZone" value={myZone} />
-          <Button type="submit" size="sm" variant="outline" data-testid="support-cover">{m.support_override_add()}</Button>
+          <Button type="submit" variant="outline" data-testid="support-cover">{m.support_override_add()}</Button>
         </form>
       </div>
     </section>
@@ -237,7 +237,7 @@
           {/if}
         </div>
         <div class="space-y-1 sm:col-span-2"><Label for="docsUrl">{m.support_rules_docs()}</Label><Input id="docsUrl" name="docsUrl" type="url" value={data.rules.docsUrl ?? ''} disabled={!data.admin} /></div>
-        {#if data.admin}<div class="sm:col-span-2"><Button type="submit" size="sm" data-testid="support-save-rules">{m.support_save()}</Button>{@render savedNote('rules')}</div>{/if}
+        {#if data.admin}<div class="sm:col-span-2"><Button type="submit" data-testid="support-save-rules">{m.support_save()}</Button>{@render savedNote('rules')}</div>{/if}
       </form>
     </section>
 
@@ -274,7 +274,7 @@
                   <p class="text-xs text-muted-foreground">{m.support_site_origins_help()}</p>
                 </div>
               {/if}
-              <Button type="submit" size="sm">{m.support_save()}</Button>
+              <Button type="submit">{m.support_save()}</Button>
             </form>
 
             <form method="post" action="?/style" use:enhance class="grid gap-3 border-t border-border pt-3 sm:grid-cols-2" onfocusin={() => (previewSite = s.id)}>
@@ -310,7 +310,7 @@
                 <Textarea id={`questions-${s.id}`} name="suggestedQuestions" rows={3} value={styleFor(s).suggestedQuestions.join('\n')}
                   oninput={(e) => edit(s, { suggestedQuestions: e.currentTarget.value.split('\n').map((l) => l.trim()).filter(Boolean) })} />
               </div>
-              <div class="sm:col-span-2"><Button type="submit" size="sm">{m.support_save()}</Button>{@render savedNote('style')}</div>
+              <div class="sm:col-span-2"><Button type="submit">{m.support_save()}</Button>{@render savedNote('style')}</div>
             </form>
           {:else}
             <p class="text-sm">{s.name}: {s.kind === 'instances' ? s.passIssuer : s.allowedOrigins.join(', ')}</p>
@@ -344,7 +344,7 @@
               <p class="text-xs text-muted-foreground">{m.support_site_origins_help()}</p>
             </div>
           {/if}
-          <Button type="submit" size="sm" data-testid="support-add-site">{m.support_site_add()}</Button>
+          <Button type="submit" data-testid="support-add-site">{m.support_site_add()}</Button>
         </form>
       {/if}
 
@@ -385,7 +385,7 @@
           <Textarea id="wikiPages" name="wikiPages" rows={3} value={data.knowledge.wikiPages.join('\n')} disabled={!data.admin} />
           <p class="text-xs text-muted-foreground">{m.support_knowledge_wiki_help()}</p>
         </div>
-        {#if data.admin}<Button type="submit" size="sm">{m.support_save()}</Button>{@render savedNote('knowledge')}{/if}
+        {#if data.admin}<Button type="submit">{m.support_save()}</Button>{@render savedNote('knowledge')}{/if}
       </form>
     </section>
   </div>

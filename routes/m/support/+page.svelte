@@ -109,7 +109,7 @@
         <li class="space-y-2 px-4 py-6 text-sm text-muted-foreground" data-testid="support-conversations-empty">
           {#if !data.hasSite}
             <p>{m.support_no_site()}</p>
-            <Button href={resolve('/m/support/settings')} size="sm" variant="outline" data-testid="support-add-site">{m.support_no_site_action()}</Button>
+            <Button href={resolve('/m/support/settings')} variant="outline" data-testid="support-add-site">{m.support_no_site_action()}</Button>
           {:else if data.filter.site || data.filter.state || data.filter.tier || data.filter.mood}
             <p>{m.support_no_conversations_filtered()}</p>
             <a href={href({ site: null, state: null, tier: null, mood: null, c: null })} class="underline underline-offset-2" data-testid="support-clear-filters">{m.support_clear_filters()}</a>
@@ -138,19 +138,19 @@
             {#if c.state === 'open' || c.state === 'waiting'}
               <form method="post" action="?/takeOver" use:enhance>
                 <input type="hidden" name="conversationId" value={c.id} />
-                <Button type="submit" size="sm" data-testid="support-take-over">{m.support_take_over()}</Button>
+                <Button type="submit" data-testid="support-take-over">{m.support_take_over()}</Button>
               </form>
             {/if}
             {#if c.state === 'with_person' && (mine || data.admin)}
               <form method="post" action="?/handBack" use:enhance>
                 <input type="hidden" name="conversationId" value={c.id} />
-                <Button type="submit" size="sm" variant="outline" data-testid="support-hand-back">{m.support_hand_back()}</Button>
+                <Button type="submit" variant="outline" data-testid="support-hand-back">{m.support_hand_back()}</Button>
               </form>
             {/if}
             {#if c.state !== 'closed'}
               <form method="post" action="?/close" use:enhance>
                 <input type="hidden" name="conversationId" value={c.id} />
-                <Button type="submit" size="sm" variant="outline" data-testid="support-close">{m.support_close()}</Button>
+                <Button type="submit" variant="outline" data-testid="support-close">{m.support_close()}</Button>
               </form>
             {/if}
           </div>
@@ -186,7 +186,7 @@
           <form method="post" action="?/reply" use:enhance class="mt-4 space-y-2">
             <input type="hidden" name="conversationId" value={c.id} />
             <Textarea name="text" rows={3} required placeholder={m.support_reply_placeholder()} data-testid="support-reply-text" />
-            <Button type="submit" size="sm" data-testid="support-reply-send">{m.support_send()}</Button>
+            <Button type="submit" data-testid="support-reply-send">{m.support_send()}</Button>
           </form>
         {:else if c.state !== 'closed'}
           <p class="mt-4 text-xs text-muted-foreground">{m.support_take_over_hint()}</p>
@@ -200,7 +200,7 @@
               <form method="post" action="?/replyByEmail" use:enhance class="space-y-2">
                 <input type="hidden" name="conversationId" value={c.id} />
                 <Textarea name="text" rows={4} required placeholder={m.support_reply_placeholder()} data-testid="support-email-text" />
-                <Button type="submit" size="sm" data-testid="support-email-send">{m.support_reply_by_email()}</Button>
+                <Button type="submit" data-testid="support-email-send">{m.support_reply_by_email()}</Button>
               </form>
             {:else}
               <p class="text-xs text-muted-foreground">{m.support_reply_by_email_no_sender()}</p>
@@ -228,7 +228,7 @@
                   <input type="hidden" name="question" value={g.question} />
                   <Label for={`answer-${g.id}`}>{m.support_answer_label()}</Label>
                   <Textarea id={`answer-${g.id}`} name="answer" rows={3} required />
-                  <Button type="submit" size="sm">{m.support_file_answer()}</Button>
+                  <Button type="submit">{m.support_file_answer()}</Button>
                 </form>
               </details>
             </li>
