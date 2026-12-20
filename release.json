@@ -1,6 +1,6 @@
 {
   "id": "support",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "coreApi": "^1.12.0",
   "mounts": [{ "prefix": "/m/support", "kind": "page" }],
   "public": { "static": ["widget.js"] }
