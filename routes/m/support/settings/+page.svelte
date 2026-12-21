@@ -84,7 +84,7 @@
     {#snippet actions()}
       <Button href={resolve('/m/support')} variant="outline" data-testid="support-back">
         <ArrowLeft class="size-4" aria-hidden="true" />
-        {m.support_back()}
+        {m.support_settings_back()}
       </Button>
     {/snippet}
   </PageHeader>
