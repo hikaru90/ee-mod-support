@@ -217,6 +217,15 @@ const conversationSchema = z.object({
   consentAt: z.string().nullable(),
 })
 
+/** A chat's newest message for the list (its first 160 characters), or null when it has none. */
+const lastSchema = z
+  .object({ author: z.enum(['visitor', 'bot', 'person']), personId: z.string().nullable(), text: z.string(), at: z.string(), failed: z.boolean() })
+  .nullable()
+  .describe('The newest message: who wrote it, its first 160 characters, when, and whether it failed to be answered.')
+
+const lastWire = (m: Message | undefined): z.infer<typeof lastSchema> =>
+  m ? { author: m.author, personId: m.personId, text: m.text.slice(0, 160), at: m.at.toISOString(), failed: m.failedAt !== null } : null
+
 const gapSchema = z.object({
   id: z.string(),
   conversationId: z.string(),
@@ -342,13 +351,17 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       auditClass: 'read',
       permission: MEMBERS,
       inputSchema: listInput,
-      outputSchema: z.object({ conversations: z.array(conversationSchema), people: z.record(z.string(), z.string()) }),
+      outputSchema: z.object({ conversations: z.array(conversationSchema.extend({ last: lastSchema })), people: z.record(z.string(), z.string()) }),
       handler: async (ctx, input) => {
         const i = listInput.parse(input)
         const d = await deps()
         const states = i.states ?? CONVERSATION_STATES.filter((s) => s !== 'closed')
         const cs = await d.store.conversations({ states, tiers: i.tiers, areas: i.areas, moods: i.moods, siteIds: i.siteIds, limit: i.limit })
-        return { conversations: cs.map(conversationWire), people: await namesOf(d, cs.map((c) => c.holderId)) }
+        const last = await d.store.lastMessages(cs.map((c) => c.id))
+        return {
+          conversations: cs.map((c) => ({ ...conversationWire(c), last: lastWire(last.get(c.id)) })),
+          people: await namesOf(d, [...cs.map((c) => c.holderId), ...[...last.values()].map((m) => m.personId)]),
+        }
       },
     },
     {

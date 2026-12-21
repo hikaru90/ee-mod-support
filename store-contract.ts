@@ -153,6 +153,23 @@ export function describeSupportStore(name: string, fresh: () => Promise<SupportS
       await expect(s.addMessage({ conversationId: c.id, author: 'person', personId: null, text: 'x', sources: [], decisionIds: [], answers: {}, at: AT })).rejects.toThrow(/person/)
     })
 
+    it('each conversation’s newest message, by time; a conversation without messages is absent', async () => {
+      const s = await fresh()
+      await s.addSite(site('s'))
+      const a = await s.addConversation(conversation('s'))
+      const b = await s.addConversation(conversation('s'))
+      const quiet = await s.addConversation(conversation('s'))
+      await s.addMessage({ conversationId: a.id, author: 'visitor', personId: null, text: 'later', sources: [], decisionIds: [], answers: {}, at: later(2) })
+      await s.addMessage({ conversationId: a.id, author: 'bot', personId: null, text: 'earlier', sources: [], decisionIds: [], answers: {}, at: later(1) })
+      await s.addMessage({ conversationId: b.id, author: 'visitor', personId: null, text: 'first', sources: [], decisionIds: [], answers: {}, at: AT })
+      await s.addMessage({ conversationId: b.id, author: 'bot', personId: null, text: 'same time, added after', sources: [], decisionIds: [], answers: {}, at: AT })
+      const last = await s.lastMessages([a.id, b.id, quiet.id])
+      expect(last.get(a.id)?.text).toBe('later')
+      expect(last.get(b.id)?.text).toBe('same time, added after')
+      expect(last.has(quiet.id)).toBe(false)
+      expect((await s.lastMessages([])).size).toBe(0)
+    })
+
     it('a visitor message is marked failed with its reason (the AI was not ready); a new message is not failed', async () => {
       const s = await fresh()
       await s.addSite(site('s'))

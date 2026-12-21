@@ -232,7 +232,7 @@ export async function pipelineDeps(): Promise<PipelineDeps> {
         return docs
       },
     },
-    deskUrl: (conversationId) => `${SUPPORT_PAGE}?conversation=${encodeURIComponent(conversationId)}`,
+    deskUrl: (conversationId) => `${SUPPORT_PAGE}?c=${encodeURIComponent(conversationId)}`,
   }
 }
 

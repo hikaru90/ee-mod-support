@@ -124,6 +124,29 @@ export async function answerOrUnavailable(d: PipelineDeps, input: VisitorMessage
  * notice pointing at Support settings (one per admin and day). Each step once per message.
  */
 export async function aiUnavailable(d: PipelineDeps, input: VisitorMessageInput, why: string): Promise<void> {
+  await failVisibly(d, input, why, (locale) => ({
+    key: `ai-unavailable:${d.now().toISOString().slice(0, 10)}`,
+    title: serverMessages.t('ntf_unready_title', locale),
+    detail: serverMessages.t('ntf_unready_detail', locale, { why }),
+    href: `${SUPPORT_PAGE}/settings`,
+  }))
+}
+
+/**
+ * Any other failure that kept failing (the tick's last re-run, chores.ts): never silent. The message is
+ * marked failed in the desk with the error, the visitor gets the "unavailable" line instead of waiting
+ * for an answer that will not come, and every admin gets a bell notice that opens the chat.
+ */
+export async function answerFailed(d: PipelineDeps, input: VisitorMessageInput, why: string): Promise<void> {
+  await failVisibly(d, input, why, (locale) => ({
+    key: `answer-failed:${input.messageId}`,
+    title: serverMessages.t('ntf_failed_title', locale),
+    detail: serverMessages.t('ntf_failed_detail', locale, { why }),
+    href: d.deskUrl(input.conversationId),
+  }))
+}
+
+async function failVisibly(d: PipelineDeps, input: VisitorMessageInput, why: string, notice: Parameters<PipelineDeps['notifyAdmins']>[0]): Promise<void> {
   const conv = await d.store.conversation(input.conversationId)
   if (!conv) throw new Error(`support: no conversation ${input.conversationId}`)
   const once: Once = (step, run) => onceFor(d, input.messageId, step, run)
@@ -133,13 +156,7 @@ export async function aiUnavailable(d: PipelineDeps, input: VisitorMessageInput,
   })
   await sendOnce(d, conv, once, 'reply:unavailable', unavailableText(conv.language), [])
   await once('unavailable:notified', async () => {
-    const key = `ai-unavailable:${d.now().toISOString().slice(0, 10)}`
-    await d.notifyAdmins((locale) => ({
-      key,
-      title: serverMessages.t('ntf_unready_title', locale),
-      detail: serverMessages.t('ntf_unready_detail', locale, { why }),
-      href: `${SUPPORT_PAGE}/settings`,
-    }))
+    await d.notifyAdmins(notice)
     return true
   })
 }

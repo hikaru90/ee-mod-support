@@ -7,48 +7,76 @@ import { serverMessages } from '../../../server-messages'
 import { CONVERSATION_STATES, MOODS, TIERS } from '../../../types'
 
 /**
- * /m/support: the Support desk. Conversations (filtered by channel = site, state, tier and mood through
- * the query string), the picked one (?c=<id>) with its messages, and the knowledge gaps. Every button is a
- * support.* tool run as the signed-in member.
+ * /m/support: the Support desk, laid out like Messages. The list keeps the two kinds of channel apart —
+ * the in-app assistant (the eigenEnterprise-customers channel: people asking from inside their app) and
+ * the website chats — and filters through the query string: `kind` (in_app | website), `site` (one
+ * channel), and any number of `state`, `tier`, `mood`, `area` (comma-separated). The picked chat is
+ * `?c=<id>`; `?view=gaps` shows the knowledge gaps instead. Every button is a support.* tool run as the
+ * signed-in member.
  */
 
-type Listed = { conversations: ConversationView[]; people: Record<string, string> }
+export type ListedConversation = ConversationView & {
+  last: { author: 'visitor' | 'bot' | 'person'; personId: string | null; text: string; at: string; failed: boolean } | null
+}
+type Listed = { conversations: ListedConversation[]; people: Record<string, string> }
 type Opened = { conversation: ConversationView; messages: MessageView[]; gaps: GapView[]; people: Record<string, string> }
 type Gaps = { areas: Array<{ area: string | null; gaps: GapView[] }> }
+
+/** Which kind of channel: the in-app assistant (an `instances` site) or a website. */
+export const CHANNEL_KINDS = ['in_app', 'website'] as const
+export type ChannelKind = (typeof CHANNEL_KINDS)[number]
+const kindOfSite = (k: SiteView['kind']): ChannelKind => (k === 'instances' ? 'in_app' : 'website')
+
+function bad(name: string, value: string, set: readonly string[], locale: Locale): never {
+  error(400, serverMessages.t('page_bad_filter', locale, { name, value, allowed: set.join(', ') }))
+}
 
 /** One query value of a closed set: absent → null; anything else fails loud as a 400. */
 function oneOf<T extends string>(url: URL, name: string, set: readonly T[], locale: Locale): T | null {
   const v = url.searchParams.get(name)
   if (v === null || v === '') return null
-  if (!(set as readonly string[]).includes(v)) error(400, serverMessages.t('page_bad_filter', locale, { name, value: v, allowed: set.join(', ') }))
+  if (!(set as readonly string[]).includes(v)) bad(name, v, set, locale)
   return v as T
+}
+
+/** Comma-separated values of a closed set (or any non-empty value when `set` is null): absent → []. */
+function manyOf<T extends string>(url: URL, name: string, set: readonly T[] | null, locale: Locale): T[] {
+  const v = url.searchParams.get(name)
+  if (v === null || v === '') return []
+  const vs = [...new Set(v.split(',').map((x) => x.trim()).filter((x) => x.length > 0))]
+  for (const x of vs) if (set && !(set as readonly string[]).includes(x)) bad(name, x, set, locale)
+  return vs as T[]
 }
 
 export const load = (async ({ locals, url, request }) => {
   const { ctx, admin, locale } = await member({ locals, request })
-  const sites = await run<{ sites: SiteView[] }>(ctx, 'support.sites_list', {})
+  const [sites, rules] = await Promise.all([run<{ sites: SiteView[] }>(ctx, 'support.sites_list', {}), run<RulesView>(ctx, 'support.rules_get', {})])
+  const channels = sites.sites.map((s) => ({ id: s.id, name: s.name, kind: kindOfSite(s.kind) }))
   const filter = {
-    site: oneOf(url, 'site', sites.sites.map((s) => s.id), locale),
-    state: oneOf(url, 'state', CONVERSATION_STATES, locale),
-    tier: oneOf(url, 'tier', TIERS, locale),
-    mood: oneOf(url, 'mood', MOODS, locale),
+    kind: oneOf(url, 'kind', CHANNEL_KINDS, locale),
+    site: oneOf(url, 'site', channels.map((c) => c.id), locale),
+    states: manyOf(url, 'state', CONVERSATION_STATES, locale),
+    tiers: manyOf(url, 'tier', TIERS, locale),
+    moods: manyOf(url, 'mood', MOODS, locale),
+    areas: manyOf(url, 'area', rules.areas, locale),
   }
+  const view = oneOf(url, 'view', ['gaps'] as const, locale)
   const input: Record<string, unknown> = {}
-  if (filter.site) input.siteIds = [filter.site]
-  if (filter.state) input.states = [filter.state]
-  if (filter.tier) input.tiers = [filter.tier]
-  if (filter.mood) input.moods = [filter.mood]
+  // One channel, or every channel of one kind; a kind with no channel lists nothing (not everything).
+  const siteIds = filter.site ? [filter.site] : filter.kind ? channels.filter((c) => c.kind === filter.kind).map((c) => c.id) : null
+  if (siteIds) input.siteIds = siteIds
+  if (filter.states.length) input.states = filter.states
+  if (filter.tiers.length) input.tiers = filter.tiers
+  if (filter.moods.length) input.moods = filter.moods
+  if (filter.areas.length) input.areas = filter.areas
   const picked = url.searchParams.get('c')
-  const [listed, opened, gaps, rules] = await Promise.all([
-    run<Listed>(ctx, 'support.conversations_list', input),
+  const [listed, opened, gaps] = await Promise.all([
+    siteIds && siteIds.length === 0 ? Promise.resolve<Listed>({ conversations: [], people: {} }) : run<Listed>(ctx, 'support.conversations_list', input),
     picked ? run<Opened>(ctx, 'support.conversation_get', { conversationId: picked }) : Promise.resolve(null),
     run<Gaps>(ctx, 'support.gaps_list', {}),
-    run<RulesView>(ctx, 'support.rules_get', {}),
   ])
   // No site has the widget: no visitor can start a chat, so the desk says so and points to Settings.
-  // The channels (sites) for the filter: id and name only.
-  const channels = sites.sites.map((s) => ({ id: s.id, name: s.name }))
-  return { admin, me: ctx.principal.id, filter, listed, opened, gaps, replyFrom: rules.replyFrom, hasSite: channels.length > 0, channels }
+  return { admin, me: ctx.principal.id, filter, view, listed, opened, gaps, areas: rules.areas, replyFrom: rules.replyFrom, hasSite: channels.length > 0, channels }
 }) satisfies PageServerLoad
 
 const conversationAction =

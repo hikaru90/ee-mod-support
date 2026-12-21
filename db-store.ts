@@ -187,6 +187,15 @@ export class PgSupportStore implements SupportStore {
     return rows.map(toMessage)
   }
 
+  async lastMessages(conversationIds: readonly string[]): Promise<Map<string, Message>> {
+    if (conversationIds.length === 0) return new Map()
+    const rows = await this.sql<MessageRow[]>`
+      SELECT DISTINCT ON (message.conversation_id) ${this.sql.unsafe(MESSAGE_COLUMNS)}
+      FROM message WHERE message.conversation_id::text = ANY(${[...conversationIds]}::text[])
+      ORDER BY message.conversation_id, message.at DESC, message.seq DESC`
+    return new Map(rows.map((r) => [r.conversation_id, toMessage(r)]))
+  }
+
   async addConversation(c: Omit<Conversation, 'id'>): Promise<Conversation> {
     const s = this.sql
     const [site] = await s`SELECT 1 FROM site WHERE id = ${c.siteId}`

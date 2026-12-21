@@ -87,7 +87,7 @@ beforeEach(async () => {
       drive: async () => [],
       wiki: async () => [],
     },
-    deskUrl: (id) => `/m/support?conversation=${id}`,
+    deskUrl: (id) => `/m/support?c=${id}`,
     aiReadiness: () => memoryAiReadiness().check(['decision', 'chat', 'embedding']),
     localeOf: async (id) => locales[id] ?? 'en',
     notifyAdmins: async (n) => void notices.push(n('en')),
@@ -410,6 +410,51 @@ describe('the company’s AI is not ready (plan/phase-support-channels.md §9)',
     expect(await rerunPending(d)).toBe(1)
     expect(pipeline.pendingRows.size).toBe(0)
     expect((await store.messages(c.id)).find((x) => x.id === m.id)!.failedAt).toEqual(NOW)
+  })
+})
+
+describe('a message that keeps failing is never silent', () => {
+  it('the tick’s last attempt fails the message with the error, tells the visitor and notifies admins with a link to the chat', async () => {
+    d.decide = async () => {
+      throw new Error('decision kind support.message_intent rejected the input')
+    }
+    const { c, m } = await chat()
+    await pipeline.queue({ messageId: m.id, conversationId: c.id, talkToPerson: false, queuedAt: new Date(NOW.getTime() - 10 * 60_000) })
+    for (let i = 0; i < 4; i++) await expect(rerunPending(d)).rejects.toThrow('rejected the input')
+    expect((await store.messages(c.id)).find((x) => x.id === m.id)!.failedAt).toBeNull()
+    expect(await rerunPending(d)).toBe(1)
+    expect(pipeline.pendingRows.size).toBe(0)
+    expect((await store.messages(c.id)).find((x) => x.id === m.id)!.failure).toBe('decision kind support.message_intent rejected the input')
+    expect(await botTexts(c)).toEqual(['The chat is unavailable right now. Please try again later.'])
+    expect(notices).toHaveLength(1)
+    expect(notices[0].href).toBe(`/m/support?c=${c.id}`)
+  })
+
+  it('a message that ran out of attempts before this rule is failed on the next tick, once', async () => {
+    const { c, m } = await chat()
+    await pipeline.queue({ messageId: m.id, conversationId: c.id, talkToPerson: false, queuedAt: new Date(NOW.getTime() - 60 * 60_000) })
+    for (let i = 0; i < 5; i++) await pipeline.attempt(m.id)
+    expect(await rerunPending(d)).toBe(1)
+    expect(await rerunPending(d)).toBe(0)
+    expect((await store.messages(c.id)).find((x) => x.id === m.id)!.failure).toMatch(/failed 5 times/)
+    expect(await botTexts(c)).toHaveLength(1)
+    expect(notices).toHaveLength(1)
+  })
+
+  it('one failing message does not hold up the others in the same tick', async () => {
+    const bad = await chat({}, 'first')
+    const good = await chat({}, 'What does the pro plan price look like?')
+    answers = { 'support.message_intent': 'question', 'support.answerable': 'yes', 'support.answer_safe': 'safe' }
+    const real = d.decide
+    d.decide = async (kind, input) => {
+      if ((input as { text: string }).text === 'first') throw new Error('boom')
+      return real(kind, input)
+    }
+    const old = new Date(NOW.getTime() - 10 * 60_000)
+    await pipeline.queue({ messageId: bad.m.id, conversationId: bad.c.id, talkToPerson: false, queuedAt: old })
+    await pipeline.queue({ messageId: good.m.id, conversationId: good.c.id, talkToPerson: false, queuedAt: old })
+    await expect(rerunPending(d)).rejects.toThrow('boom')
+    expect(await botTexts(good.c)).toHaveLength(1)
   })
 })
 

@@ -1,7 +1,7 @@
 import type { PipelineDeps } from './deps'
 import { checkPickups } from './escalate'
 import { refreshKnowledge } from './knowledge'
-import { answerOrUnavailable } from './run'
+import { answerFailed, answerOrUnavailable } from './run'
 
 /**
  * The module's tick (backgroundOf(ctx).provideTick, every minute): every chore runs, a failing chore
@@ -24,15 +24,36 @@ export function monthsBefore(now: Date, months: number): Date {
   return d
 }
 
+/**
+ * Re-runs queued messages. A message that fails on its last attempt, or ran out of attempts before this
+ * rule existed, is failed visibly (run.ts answerFailed): the desk shows why, the visitor is told, admins
+ * get a notice. One failing message does not hold up the others; the failures throw together at the end.
+ */
 export async function rerunPending(d: PipelineDeps): Promise<number> {
   let ran = 0
+  const failures: string[] = []
   for (const p of await d.pipeline.pending(new Date(d.now().getTime() - RERUN_AFTER_MS), 50)) {
-    if (p.attempts >= MAX_ATTEMPTS) continue
-    await d.pipeline.attempt(p.messageId)
-    await answerOrUnavailable(d, { conversationId: p.conversationId, messageId: p.messageId, talkToPerson: p.talkToPerson })
-    await d.pipeline.done(p.messageId)
-    ran++
+    const input = { conversationId: p.conversationId, messageId: p.messageId, talkToPerson: p.talkToPerson }
+    const tried = p.attempts
+    try {
+      if (tried >= MAX_ATTEMPTS) {
+        await answerFailed(d, input, `The answer failed ${tried} times; the reason is only in the server log (it failed before failures were recorded here).`)
+      } else {
+        await d.pipeline.attempt(p.messageId)
+        try {
+          await answerOrUnavailable(d, input)
+        } catch (err) {
+          if (tried + 1 < MAX_ATTEMPTS) throw err
+          await answerFailed(d, input, err instanceof Error ? err.message : String(err))
+        }
+      }
+      await d.pipeline.done(p.messageId)
+      ran++
+    } catch (err) {
+      failures.push(`${p.messageId}: ${err instanceof Error ? err.message : String(err)}`)
+    }
   }
+  if (failures.length) throw new Error(`re-run failed for ${failures.join('; ')}`)
   return ran
 }
 

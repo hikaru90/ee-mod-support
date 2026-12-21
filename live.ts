@@ -5,7 +5,7 @@ import { cachedPassKeys } from './public/pass'
 // The pipeline stream implements the default export (pipeline/index.ts, the agreed interface).
 import onVisitorMessage, { onVisitorConsent } from './pipeline'
 import { randomBytes } from 'node:crypto'
-import { aiReadinessOf, type OfficialModuleContext } from 'eigen-sdk/official'
+import { aiReadinessOf, backgroundOf, type OfficialModuleContext } from 'eigen-sdk/official'
 import { PgSupportStore } from './db-store'
 import { SUPPORT_AI_SLOTS } from './types'
 import { supportFeed } from './feed'
@@ -66,6 +66,10 @@ export async function supportDeps(): Promise<SupportDeps> {
 /** The public visitor surface's wiring (public/surface.ts): the same store and feed, Cloud's pass keys, no registry. */
 export async function visitorDeps(): Promise<VisitorDeps> {
   const d = await supportDeps()
+  // The answer and the consent's contact run after the visitor's request has returned (public/surface.ts
+  // runPipeline), when the core's per-request database scope is gone: outside it, as the SDK asks
+  // (ee-one 2026-12-21: "getDb() was called outside an active request" — no chat was ever answered).
+  const background = backgroundOf(wired())
   return {
     now: d.now,
     store: d.store,
@@ -73,8 +77,8 @@ export async function visitorDeps(): Promise<VisitorDeps> {
     passKeys,
     members: d.members,
     feed: d.feed,
-    onVisitorMessage,
-    onConsent: onVisitorConsent,
+    onVisitorMessage: (input) => background.outsideRequest(() => onVisitorMessage(input)),
+    onConsent: (conversationId) => background.outsideRequest(() => onVisitorConsent(conversationId)),
     brandColors,
     newVisitorToken,
   }

@@ -7,8 +7,9 @@ core only through the vendored SDK (`vendor/eigen-sdk/`) and ships as a signed b
 
 ## What is here
 
-The team's side: the Support desk (`/m/support`: chats, take over, reply, hand back, close, knowledge
-gaps; filter by channel), settings (`/m/support/settings`: duty, rules, sites — websites with allowed
+The team's side: the Support desk (`/m/support`, laid out like Messages: the in-app assistant and the
+website chats in separate sections, filters for kind, state, who, mood and area; take over, reply, hand
+back, close; knowledge gaps), settings (`/m/support/settings`: duty, rules, sites — websites with allowed
 origins, or the eigenEnterprise-customers channel with its pass issuer — look, knowledge sources), every action as a `support.*` registry tool, the module's tables, the duty and
 escalation rules, and the Jev decision kinds.
 

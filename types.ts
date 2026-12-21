@@ -279,6 +279,8 @@ export type SupportStore = {
   conversations(filter: ConversationFilter): Promise<Conversation[]>
   conversation(id: string): Promise<Conversation | null>
   messages(conversationId: string): Promise<Message[]>
+  /** Each named conversation's newest message (by time, then insertion), keyed by conversation id; one without messages is absent. */
+  lastMessages(conversationIds: readonly string[]): Promise<Map<string, Message>>
   /** The visitor's newest conversation on a site that is not closed (by the hashed visitor session), or null. */
   openConversationOf(siteId: string, visitorSession: string): Promise<Conversation | null>
   /** Inserts a conversation (the visitor surface does; specs seed with it). */

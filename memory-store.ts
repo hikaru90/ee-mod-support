@@ -60,6 +60,15 @@ export class InMemorySupportStore implements SupportStore {
     return hit ? structuredClone(hit) : null
   }
 
+  async lastMessages(conversationIds: readonly string[]): Promise<Map<string, Message>> {
+    const out = new Map<string, Message>()
+    for (const id of conversationIds) {
+      const ms = await this.messages(id)
+      if (ms.length) out.set(id, ms[ms.length - 1])
+    }
+    return out
+  }
+
   async messages(conversationId: string): Promise<Message[]> {
     return this.#messages
       .filter((m) => m.conversationId === conversationId)
