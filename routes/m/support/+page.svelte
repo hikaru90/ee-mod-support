@@ -10,7 +10,7 @@
   import ListFilter from '@lucide/svelte/icons/list-filter'
   import Settings from '@lucide/svelte/icons/settings'
   import { messageFns } from 'eigen-sdk/official'
-  import { Button, docTitle, enhance, ErrorNotice, Label, PageTitle, Popover, resolve, Textarea, uiLocale, UserAvatar, type PageProps } from 'eigen-sdk/official/ui'
+  import { Button, docTitle, enhance, ErrorNotice, Label, PageTitle, Popover, resolve, Textarea, uiLocale, UserAvatar, type PageProps, Badge, Heading, Item, Text } from 'eigen-sdk/official/ui'
   import { supportMessages } from '../../../messages'
   import type { ConversationView, MessageView } from '../../../page-server'
   import type { actions, ChannelKind, ListedConversation, load } from './+page.server'
@@ -114,17 +114,12 @@
 <svelte:head><title>{docTitle(m.support_title())}</title></svelte:head>
 
 {#snippet chip(label: string, on: boolean, to: string, testid: string)}
-  <a
-    href={to}
-    class="inline-flex h-6 items-center rounded-full border px-2.5 text-xs {on ? 'border-foreground bg-foreground text-background' : 'border-border text-foreground/75 hover:bg-foreground/[0.06]'}"
-    aria-pressed={on}
-    data-testid={testid}>{label}</a
-  >
+  <Badge href={to} variant={on ? 'default' : 'outline'} aria-pressed={on} data-testid={testid}>{label}</Badge>
 {/snippet}
 
 {#snippet filterGroup(label: string, name: 'state' | 'tier' | 'mood' | 'area', chosen: string[], options: Array<[string, string]>)}
   <div class="space-y-1.5" role="group" aria-label={label}>
-    <p class="text-xs font-medium text-muted-foreground">{label}</p>
+    <Text as="p" size="small" tone="muted">{label}</Text>
     <div class="flex flex-wrap gap-1.5">
       {#each options as [value, word] (value)}{@render chip(word, chosen.includes(value), toggle(name, value), `support-filter-${name}-${value}`)}{/each}
     </div>
@@ -134,32 +129,36 @@
 {#snippet row(c: ListedConversation)}
   {@const on = opened?.conversation.id === c.id}
   <li>
+    <Item.Root size="xs" class="min-w-0 flex-nowrap {on ? 'bg-primary text-primary-foreground [a]:hover:bg-primary' : ''}">
+      {#snippet child({ props })}
     <a
+      {...props}
       href={href({ c: c.id, view: null })}
-      class="flex min-w-0 gap-2.5 rounded-md px-2 py-2 {on ? 'bg-primary text-primary-foreground' : 'hover:bg-foreground/[0.06]'}"
       aria-current={on ? 'true' : undefined}
       data-testid="support-conversation-row"
       data-kind={kindOf(c)}
       data-state={c.state}
     >
-      <span class="relative mt-0.5 shrink-0">
+      <span class="relative shrink-0">
         <UserAvatar name={who(c)} size="sm" testid="support-row-avatar" />
         <span class="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-background {stateTone(c.state)}" title={STATE[c.state]()} aria-hidden="true"></span>
       </span>
       <span class="min-w-0 flex-1">
-        <span class="flex items-baseline gap-2">
-          <span class="min-w-0 flex-1 truncate text-sm font-medium">{who(c)}</span>
-          <span class="shrink-0 text-xs {on ? 'text-primary-foreground/75' : 'text-muted-foreground'}">{short(c.lastMessageAt)}</span>
+        <span class="flex items-center gap-2">
+          <span class="min-w-0 flex-1 truncate type-label">{who(c)}</span>
+          <span class="shrink-0 type-small {on ? 'text-primary-foreground/75' : 'text-muted-foreground'}">{short(c.lastMessageAt)}</span>
         </span>
         {#if where(c)}
-          <span class="block truncate text-xs {on ? 'text-primary-foreground/75' : 'text-muted-foreground'}" data-testid="support-company">{where(c)}</span>
+          <span class="block truncate type-small {on ? 'text-primary-foreground/75' : 'text-muted-foreground'}" data-testid="support-company">{where(c)}</span>
         {/if}
-        <span class="block truncate text-xs {on ? 'text-primary-foreground/90' : c.last?.failed ? 'text-destructive' : 'text-foreground/70'}">
+        <span class="block truncate type-small {on ? 'text-primary-foreground/90' : c.last?.failed ? 'text-destructive' : 'text-foreground/70'}">
           {c.last?.failed ? `${m.support_failed_short()} · ` : ''}{lastLine(c)}
         </span>
         <span class="sr-only">{STATE[c.state]()}</span>
       </span>
     </a>
+      {/snippet}
+    </Item.Root>
   </li>
 {/snippet}
 
@@ -191,7 +190,7 @@
         <Popover.Trigger>
           {#snippet child({ props })}
             <Button {...props} variant={filterCount ? 'default' : 'outline'} size="xs" data-testid="support-filters">
-              <ListFilter class="size-3.5" aria-hidden="true" />
+              <ListFilter aria-hidden="true" />
               {m.support_filters()}{filterCount ? ` · ${filterCount}` : ''}
             </Button>
           {/snippet}
@@ -227,18 +226,19 @@
       {#each kinds as k, i (k)}
         {@const list = listedOf(k)}
         <section class={i > 0 ? 'mt-4 border-t border-border pt-4' : ''} data-testid="support-section-{k}">
-          <button
+          <Button
             type="button"
-            class="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm font-semibold text-foreground/80 hover:bg-foreground/[0.06]"
+            variant="ghost"
+            class="w-full justify-start text-foreground/80"
             aria-expanded={!collapsed[k]}
             onclick={() => (collapsed[k] = !collapsed[k])}
           >
-            {#if k === 'in_app'}<AppWindow class="size-4 opacity-70" aria-hidden="true" />{:else}<Globe class="size-4 opacity-70" aria-hidden="true" />{/if}
-            <span class="min-w-0 flex-1 truncate">{KIND[k]()}</span>
-            <span class="text-xs font-normal text-muted-foreground">{list.length}</span>
-            <ChevronDown class="size-3.5 opacity-60 transition-transform {collapsed[k] ? '-rotate-90' : ''}" aria-hidden="true" />
-          </button>
-          <p class="px-2 pb-1 text-xs text-muted-foreground">{k === 'in_app' ? m.support_channel_in_app_hint() : m.support_channel_website_hint()}</p>
+            {#if k === 'in_app'}<AppWindow class="opacity-70" aria-hidden="true" />{:else}<Globe class="opacity-70" aria-hidden="true" />{/if}
+            <span class="min-w-0 flex-1 truncate text-left">{KIND[k]()}</span>
+            <span class="type-small text-muted-foreground">{list.length}</span>
+            <ChevronDown class="opacity-60 transition-transform {collapsed[k] ? '-rotate-90' : ''}" aria-hidden="true" />
+          </Button>
+          <p class="px-2 pb-1 type-small text-muted-foreground">{k === 'in_app' ? m.support_channel_in_app_hint() : m.support_channel_website_hint()}</p>
           {#if !collapsed[k]}
             <ul class="flex flex-col gap-px" data-testid={k === 'in_app' ? 'support-conversations-in-app' : 'support-conversations'}>
               {#each list as c (c.id)}{@render row(c)}{:else}
@@ -271,16 +271,16 @@
 
     {#if data.view === 'gaps'}
       <header class="flex h-20 shrink-0 items-center gap-2 border-b border-border px-3 sm:px-5">
-        <a href={href({ view: null })} class="-ml-1 grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-foreground/[0.06] @lg:hidden" aria-label={m.support_back()}><ArrowLeft class="size-4" /></a>
+        <Button href={href({ view: null })} variant="ghost" size="icon" class="-ml-1 text-muted-foreground @lg:hidden" aria-label={m.support_back()}><ArrowLeft /></Button>
         <div class="min-w-0 flex-1">
-          <h2 class="text-base font-bold">{m.support_gaps_title()}</h2>
+          <Heading level={2}>{m.support_gaps_title()}</Heading>
           <p class="truncate text-xs text-muted-foreground">{m.support_gaps_intro()}</p>
         </div>
       </header>
       <div class="min-h-0 flex-1 space-y-4 overflow-y-auto p-5" data-testid="support-gaps">
         {#each data.gaps.areas as group (group.area ?? '')}
           <div class="space-y-2">
-            <h3 class="text-sm font-medium">{group.area ?? m.support_gap_unsorted()}</h3>
+            <Heading level={3}>{group.area ?? m.support_gap_unsorted()}</Heading>
             <ul class="divide-y divide-border rounded-xl border border-border">
               {#each group.gaps as g (g.id)}
                 <li class="space-y-2 p-4">
@@ -304,7 +304,7 @@
         {/each}
       </div>
     {:else if !opened}
-      <div class="grid h-full place-items-center p-8 text-center">
+      <div class="flex h-full items-center justify-center p-8 text-center">
         <div class="max-w-sm space-y-2">
           <p class="text-sm text-muted-foreground">{m.support_pick_conversation()}</p>
           <p class="text-xs text-muted-foreground">{m.support_intro()}</p>
@@ -314,15 +314,15 @@
       {@const c = opened.conversation}
       {@const k = kindOf(c)}
       <header class="flex h-20 shrink-0 items-center gap-3 border-b border-border px-3 sm:px-5">
-        <a href={href({ c: null })} class="-ml-1 grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-foreground/[0.06] @lg:hidden" aria-label={m.support_back()} data-testid="support-back"><ArrowLeft class="size-4" /></a>
-        <UserAvatar name={who(c)} size="md" testid="support-chat-avatar" />
+        <Button href={href({ c: null })} variant="ghost" size="icon" class="-ml-1 shrink-0 text-muted-foreground @lg:hidden" aria-label={m.support_back()} data-testid="support-back"><ArrowLeft /></Button>
+        <UserAvatar name={who(c)} size="default" testid="support-chat-avatar" />
         <div class="min-w-0 flex-1">
-          <h2 class="truncate text-base font-bold">{who(c)}</h2>
+          <Heading level={2}><span class="truncate">{who(c)}</span></Heading>
           <p class="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-            <span class="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-1.5 py-px" data-testid="support-channel-badge" data-kind={k}>
-              {#if k === 'in_app'}<AppWindow class="size-3" aria-hidden="true" />{:else}<Globe class="size-3" aria-hidden="true" />{/if}
+            <Badge variant="outline" data-testid="support-channel-badge" data-kind={k}>
+              {#if k === 'in_app'}<AppWindow aria-hidden="true" />{:else}<Globe aria-hidden="true" />{/if}
               {KIND[k]()}
-            </span>
+            </Badge>
             <span class="truncate">{c.companyName ? where(c) : (channelOf(c.siteId)?.name ?? '')} · {STATE[c.state]()}</span>
           </p>
         </div>
@@ -359,16 +359,16 @@
         {#each opened.messages as msg (msg.id)}
           <li class="flex gap-3" data-author={msg.author}>
             {#if msg.author === 'bot'}
-              <span class="grid size-8 shrink-0 place-items-center rounded-md bg-foreground/[0.06] text-foreground/70"><Bot class="size-4" aria-hidden="true" /></span>
+              <span class="flex size-8 shrink-0 items-center justify-center rounded-md bg-foreground/[0.06] text-foreground/70"><Bot class="size-4" aria-hidden="true" /></span>
             {:else}
-              <UserAvatar name={msg.author === 'person' ? author(msg, opened.people) : who(c)} size="md" testid="support-message-avatar" />
+              <UserAvatar name={msg.author === 'person' ? author(msg, opened.people) : who(c)} size="default" testid="support-message-avatar" />
             {/if}
             <div class="min-w-0 flex-1">
-              <p class="flex items-baseline gap-2">
-                <span class="text-sm font-bold">{msg.author === 'visitor' ? who(c) : author(msg, opened.people)}</span>
+              <p class="flex items-center gap-2">
+                <span class="type-label">{msg.author === 'visitor' ? who(c) : author(msg, opened.people)}</span>
                 <span class="text-xs text-muted-foreground">{when(msg.at)}</span>
               </p>
-              <p class="text-[15px] whitespace-pre-wrap [overflow-wrap:anywhere]">{msg.text}</p>
+              <p class="type-body whitespace-pre-wrap [overflow-wrap:anywhere]">{msg.text}</p>
               {#if msg.failedAt}
                 <p class="mt-1 rounded-md bg-destructive/10 px-2 py-1 text-xs text-destructive" data-testid="support-message-failed">{m.support_message_failed()} {msg.failure}</p>
               {/if}
@@ -427,7 +427,7 @@
   {#if opened && !data.view}
     <aside class="hidden min-h-0 w-[300px] shrink-0 flex-col border-l border-border @5xl:flex" aria-label={m.support_details()} data-testid="support-details">
       <header class="flex h-20 shrink-0 items-center border-b border-border px-5">
-        <h2 class="text-base font-bold">{m.support_details()}</h2>
+        <Heading level={2}>{m.support_details()}</Heading>
       </header>
       <div class="min-h-0 flex-1 overflow-y-auto px-5 py-4">{@render details(opened.conversation)}</div>
     </aside>

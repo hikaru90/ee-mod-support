@@ -1,7 +1,7 @@
 <script lang="ts">
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
   import { messageFns } from 'eigen-sdk/official'
-  import { Button, CopyButton, docTitle, enhance, ErrorNotice, Input, Label, PageFrame, PageHeader, resolve, Textarea, uiLocale, type PageProps } from 'eigen-sdk/official/ui'
+  import { Button, CopyButton, docTitle, enhance, ErrorNotice, Input, Label, PageFrame, PageHeader, resolve, Textarea, uiLocale, type PageProps, Heading } from 'eigen-sdk/official/ui'
   import { supportMessages } from '../../../../messages'
   import type { SiteView } from '../../../../page-server'
   import type { actions, load } from './+page.server'
@@ -93,7 +93,7 @@
     <!-- AI readiness (plan/phase-support-channels.md §9): Support runs only when the decision, chat and embedding models resolve. -->
     {#if !data.readiness.ready}
       <section class="space-y-2 rounded-2xl border border-destructive/40 bg-card p-5" role="alert" data-testid="support-ai-not-ready">
-        <h2 class="text-base font-medium">{m.support_ai_not_ready_title()}</h2>
+        <Heading level={2}>{m.support_ai_not_ready_title()}</Heading>
         <ul class="list-disc space-y-1 pl-5 text-sm">
           {#each data.readiness.problems as p (p.slot)}<li data-slot={p.slot}><span class="font-medium">{m.support_ai_slot({ slot: p.slot })}</span> {p.message}</li>{/each}
         </ul>
@@ -109,7 +109,7 @@
 
     <!-- Duty -->
     <section class="space-y-4 rounded-2xl border border-border bg-card p-5" data-testid="support-duty">
-      <h2 class="text-base font-medium">{m.support_duty_title()}</h2>
+      <Heading level={2}>{m.support_duty_title()}</Heading>
       <p class="text-sm text-muted-foreground">{m.support_duty_intro()}</p>
       <p class="text-sm" data-testid="support-on-duty">
         {#if data.who.onDuty}
@@ -130,7 +130,7 @@
               {#each data.duty.members as p (p.id)}<option value={p.id} selected={data.duty.defaultPersonId === p.id}>{p.name}</option>{/each}
             </select>
           </div>
-          <h3 class="text-sm font-medium">{m.support_duty_slots()}</h3>
+          <Heading level={3}>{m.support_duty_slots()}</Heading>
           <input type="hidden" name="slots" value={rows.length} />
           <ul class="space-y-2">
             {#each rows as row, i (i)}
@@ -161,7 +161,7 @@
       {/if}
 
       <div class="space-y-2 border-t border-border pt-4">
-        <h3 class="text-sm font-medium">{m.support_overrides_title()}</h3>
+        <Heading level={3}>{m.support_overrides_title()}</Heading>
         <ul class="space-y-1 text-sm">
           {#each data.duty.overrides as o (o.id)}
             <li class="flex items-center justify-between gap-2">
@@ -191,7 +191,7 @@
 
     <!-- Rules -->
     <section class="space-y-4 rounded-2xl border border-border bg-card p-5" data-testid="support-rules">
-      <h2 class="text-base font-medium">{m.support_rules_title()}</h2>
+      <Heading level={2}>{m.support_rules_title()}</Heading>
       <p class="text-sm text-muted-foreground">{m.support_rules_tiers_note()}</p>
       <form method="post" action="?/rules" use:enhance class="grid gap-3 sm:grid-cols-2">
         <div class="space-y-1 sm:col-span-2">
@@ -243,7 +243,7 @@
 
     <!-- Websites + look -->
     <section class="space-y-4 rounded-2xl border border-border bg-card p-5" data-testid="support-sites">
-      <h2 class="text-base font-medium">{m.support_sites_title()}</h2>
+      <Heading level={2}>{m.support_sites_title()}</Heading>
       {#each data.sites as s (s.id)}
         <article class="space-y-3 border-t border-border pt-4 first:border-t-0 first:pt-0" data-testid="support-site" data-kind={s.kind}>
           <p class="text-xs font-medium text-muted-foreground">{s.kind === 'instances' ? m.support_kind_instances() : m.support_kind_website()}</p>
@@ -278,7 +278,7 @@
             </form>
 
             <form method="post" action="?/style" use:enhance class="grid gap-3 border-t border-border pt-3 sm:grid-cols-2" onfocusin={() => (previewSite = s.id)}>
-              <h3 class="text-sm font-medium sm:col-span-2">{m.support_style_title()}</h3>
+              <Heading level={3} class="sm:col-span-2">{m.support_style_title()}</Heading>
               <input type="hidden" name="siteId" value={s.id} />
               <div class="space-y-1">
                 <Label for={`accent-${s.id}`}>{m.support_style_accent()}</Label>
@@ -375,7 +375,7 @@
 
     <!-- Knowledge -->
     <section class="space-y-4 rounded-2xl border border-border bg-card p-5" data-testid="support-knowledge">
-      <h2 class="text-base font-medium">{m.support_knowledge_title()}</h2>
+      <Heading level={2}>{m.support_knowledge_title()}</Heading>
       <p class="text-sm text-muted-foreground">{m.support_knowledge_intro()}</p>
       <form method="post" action="?/knowledge" use:enhance class="space-y-3">
         <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="websitePages" checked={data.knowledge.websitePages} disabled={!data.admin} />{m.support_knowledge_website()}</label>
