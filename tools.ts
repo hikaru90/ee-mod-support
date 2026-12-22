@@ -328,7 +328,7 @@ const knowledgeSchema = z
 
 const rulesSchema = z
   .object({
-    areas: z.array(z.string().trim().min(1).max(60)).max(30).describe('The company’s support areas (Jev picks one per message; at least two, or none to skip the area).'),
+    areas: z.array(z.string().trim().min(1).max(60)).max(30).describe('The company’s support areas (Clef picks one per message; at least two, or none to skip the area).'),
     costCapCents: z.number().int().min(0).max(100_000).describe('AI cost cap per conversation, in cents.'),
     retentionMonths: z.number().int().min(1).max(120),
     bookingPageId: z.string().min(1).nullable().describe('The Calendar booking page the bot hands out: one of the company owner’s (support.booking_pages); null for none.'),
@@ -368,7 +368,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       name: 'support.conversation_get',
       module: SUPPORT_MODULE_ID,
       summary:
-        'One support chat: the visitor (tier; on the customers channel the company, its plan and the person as their instance states them; email), its state and holder, every message (visitor, bot or person) with the sources an AI answer rests on and Jev’s answers about each message, and its knowledge gaps.',
+        'One support chat: the visitor (tier; on the customers channel the company, its plan and the person as their instance states them; email), its state and holder, every message (visitor, bot or person) with the sources an AI answer rests on and Clef’s answers about each message, and its knowledge gaps.',
       auditClass: 'read',
       permission: MEMBERS,
       inputSchema: conversationInput,

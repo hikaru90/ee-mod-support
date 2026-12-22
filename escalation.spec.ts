@@ -12,7 +12,7 @@ describe('shouldEscalate', () => {
             expect(shouldEscalate({ tier, talkToPerson, intent, needsPerson }), `${tier} ${intent} ${needsPerson} ${talkToPerson}`).toEqual({ escalate: false, reason: 'free_tier' })
   })
 
-  it('pro: the button always escalates, whatever Jev said', () => {
+  it('pro: the button always escalates, whatever Clef said', () => {
     expect(shouldEscalate({ tier: 'pro', talkToPerson: true, intent: 'question', needsPerson: 'no' })).toEqual({ escalate: true, reason: 'talk_to_person' })
     expect(shouldEscalate({ tier: 'pro', talkToPerson: true, intent: null, needsPerson: 'not_asked' })).toEqual({ escalate: true, reason: 'talk_to_person' })
   })

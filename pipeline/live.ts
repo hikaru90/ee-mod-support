@@ -26,7 +26,7 @@ import { tick } from './chores'
 /**
  * The pipeline's wiring to the SDK (official.ts binds the context; nothing here runs at import).
  *
- *  - Jev: decisionsOf(ctx).decide; the LLM: ctx.llm.chat (task `support.answer`); embeddings:
+ *  - Clef: decisionsOf(ctx).decide; the LLM: ctx.llm.chat (task `support.answer`); embeddings:
  *    embeddingsOf(ctx) (task `support.knowledge`). A visitor is nobody's account: model calls are
  *    billed to the company through its owner (companyOf(ctx).ownerId), and fail loud without one.
  *  - Other modules' tools (Website, Drive, Wiki, Contacts, Calendar) through ctx.registry as the owner,

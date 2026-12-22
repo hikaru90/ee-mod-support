@@ -39,7 +39,7 @@ import { tierOfPlan, verifyPass, type PassKeys, type SupportPass } from './pass'
  *    gate, tighter than any `https:`). Tier from the pass's plan: pro → `pro`, free → `user`. The
  *    person's name and email come from the instance with the first message, unsigned, and are kept as such.
  *
- * The tier is fixed when the conversation starts, never later. A visitor whose message Jev read as
+ * The tier is fixed when the conversation starts, never later. A visitor whose message Clef read as
  * spam/abuse is refused (403, neutral) for ABUSE_BLOCK_HOURS (plan §4.3).
  */
 
@@ -106,7 +106,7 @@ const emailBody = z.object({ email: z.string().trim().max(320).pipe(z.email()), 
 const passParam = (url: URL) => url.searchParams.get('pass')
 const LANG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/
 
-/** What the visitor sees of a message: never a person's id, Jev's answers or decision ids. */
+/** What the visitor sees of a message: never a person's id, Clef's answers or decision ids. */
 function visitorMessageWire(m: Message, names: Record<string, string>) {
   return {
     id: m.id,

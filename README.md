@@ -11,7 +11,7 @@ The team's side: the Support desk (`/m/support`, laid out like Messages: the in-
 website chats in separate sections, filters for kind, state, who, mood and area; take over, reply, hand
 back, close; knowledge gaps), settings (`/m/support/settings`: duty, rules, sites — websites with allowed
 origins, or the eigenEnterprise-customers channel with its pass issuer — look, knowledge sources), every action as a `support.*` registry tool, the module's tables, the duty and
-escalation rules, and the Jev decision kinds.
+escalation rules, and the Clef decision kinds.
 
 The visitor side: the widget loader (`client/widget.js`, served at `/pub/support/static/widget.js`)
 and the public chat page + endpoints under `/pub/support/…` (`public/`, coreApi 1.2). A site has a
@@ -62,8 +62,8 @@ The chat page believes `postMessage` only from its direct parent on an allowed o
 origins, or the verified pass's `origins`; on an instances site it takes the pass, name and email only
 that way and starts only with them.
 
-The answering pipeline (`pipeline/`): one fixed run per visitor message (Jev understands → search
-over the allowlisted knowledge → Jev answerable → the LLM writes → Jev answer_safe → escalation rules),
+The answering pipeline (`pipeline/`): one fixed run per visitor message (Clef understands → search
+over the allowlisted knowledge → Clef answerable → the LLM writes → Clef answer_safe → escalation rules),
 idempotent per step; escalation pushes, pickup timeout, desk answers, cost cap, retention, and the
 knowledge index refresh, on the module's tick.
 
@@ -72,7 +72,7 @@ knowledge index refresh, on the module's tick.
 - `visitor-surface` and `pipeline` merged into `main`; `SupportDeps` carries both the visitor feed and
   desk answers (`fileDeskAnswer`, replacing wiki filing). SDK vendored at coreApi 1.2.0 (`release.json`
   `coreApi ^1.2.0`, `public.static: ["widget.js"]` from `client/widget.js`). Icon `life-buoy`.
-- Every Jev kind is `enforced` (no current judge to shadow). `support.message_area` is an offered kind
+- Every Clef kind is `enforced` (no current judge to shadow). `support.message_area` is an offered kind
   (`DecisionKindSpecOffered`): the company's `rules.areas` go with each call. A `pending` / `observed`
   answer is "couldn't decide": the honest reply and a gap (pro chats keep "Talk to a person").
 - Shapes checked against ee-mod-website / ee-mod-calendar: `website.get_page` → `body`;
@@ -161,8 +161,8 @@ knowledge index refresh, on the module's tick.
 | `official.ts`, `manifest.ts`, `live.ts` | the module definition, its manifest, its wiring to the SDK context |
 | `tools.ts` | the `support.*` registry tools (pages, CLI, MCP and the agent all use these) |
 | `duty.ts` | who is on duty (weekly slots, overrides, default person, explicit time zones), whom to notify |
-| `escalation.ts` | escalate or not: plain rules over Jev's answers (free tiers never) |
-| `decision-kinds.ts` | the Jev kinds (`support.message_intent`, `.message_area`, `.mood`, `.urgency`, `.answerable`, `.answer_safe`, `.needs_person`) as plain specs |
+| `escalation.ts` | escalate or not: plain rules over Clef's answers (free tiers never) |
+| `decision-kinds.ts` | the Clef kinds (`support.message_intent`, `.message_area`, `.mood`, `.urgency`, `.answerable`, `.answer_safe`, `.needs_person`) as plain specs |
 | `db-store.ts`, `memory-store.ts`, `store-contract.ts` | storage over `mod_support` and in memory, one contract spec for both |
 | `pipeline/` | the answering pipeline: `run.ts` (one message), `knowledge.ts` (allowlist index + search), `escalate.ts`, `chores.ts` (tick), `text.ts` (prompt, guardrails, visitor notices en+de), `store.ts`, `live.ts` (SDK wiring) |
 | `migrations/` | the module's own schema |

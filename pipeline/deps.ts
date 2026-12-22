@@ -6,7 +6,7 @@ import type { PipelineStore } from './store'
 /**
  * What the answering pipeline needs from the world (pipeline/live.ts wires them to the SDK; specs fake
  * them). Every model call is billed to `billTo` (the company, through its owner: a visitor is nobody's
- * account). Nothing here hands a model a tool: the model only writes text, Jev only picks from a set.
+ * account). Nothing here hands a model a tool: the model only writes text, Clef only picks from a set.
  */
 export type ChatReply = { text: string; costUsd: number }
 
@@ -17,7 +17,7 @@ export type PipelineDeps = {
   now: () => Date
   store: SupportStore
   pipeline: PipelineStore
-  /** Jev, one closed-set question (decisionsOf(ctx).decide). */
+  /** Clef, one closed-set question (decisionsOf(ctx).decide). */
   decide: <I, C extends string>(kind: DecisionKindSpec<I, C>, input: I) => Promise<ModuleDecisionResult<C>>
   /** The gateway's chat completion, text and provider-reported cost (USD). */
   write: (messages: { role: 'system' | 'user'; content: string }[]) => Promise<ChatReply>

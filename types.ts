@@ -8,12 +8,12 @@
  * surface (plan §7) and is not here yet.
  *
  * Shape (AGENTS.md "decision shape picks the engine"): who is on duty and whether to escalate are
- * plain rules (duty.ts, escalation.ts) over Jev's answers (decision-kinds.ts); no model here.
+ * plain rules (duty.ts, escalation.ts) over Clef's answers (decision-kinds.ts); no model here.
  */
 
 export const SUPPORT_MODULE_ID = 'support'
 
-/** The company AI slots Support needs (plan/phase-support-channels.md §9): Jev decides, the LLM writes, the knowledge is embedded. */
+/** The company AI slots Support needs (plan/phase-support-channels.md §9): Clef decides, the LLM writes, the knowledge is embedded. */
 export const SUPPORT_AI_SLOTS = ['decision', 'chat', 'embedding'] as const
 
 export const SUPPORT_TOOL_NAMES = [
@@ -106,7 +106,7 @@ export type Conversation = {
   holderId: string | null
   /** The support area of the latest classified message (rules.areas), null before one. */
   area: string | null
-  /** Jev's mood over the conversation, null before one. */
+  /** Clef's mood over the conversation, null before one. */
   mood: Mood | null
   /** The visitor's language as the widget reported it (BCP 47), null when unknown. */
   language: string | null
@@ -131,9 +131,9 @@ export type Message = {
   personId: string | null
   text: string
   sources: MessageSource[]
-  /** The kernel decision-log ids of Jev's answers about this message (plan §6). */
+  /** The kernel decision-log ids of Clef's answers about this message (plan §6). */
   decisionIds: string[]
-  /** Jev's answers about this message, by kind id (for the desk; the decision log is the record). */
+  /** Clef's answers about this message, by kind id (for the desk; the decision log is the record). */
   answers: Record<string, string>
   at: Date
   /**
@@ -343,7 +343,7 @@ export const DEFAULT_RULES: Rules = {
   replyFrom: null,
 }
 
-/** How long a visitor whose message Jev read as spam/abuse is refused (plan §4.3). */
+/** How long a visitor whose message Clef read as spam/abuse is refused (plan §4.3). */
 export const ABUSE_BLOCK_HOURS = 24
 
 export const DEFAULT_KNOWLEDGE: KnowledgeSources = { websitePages: true, driveFolderId: null, wikiPages: [] }

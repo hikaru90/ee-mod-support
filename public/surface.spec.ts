@@ -197,7 +197,7 @@ describe('support public surface', () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
     surface = createSupportPublicSurface(async () => ({
       now: () => NOW, store, emit: async () => {}, passKeys, members: async () => [], feed,
-      onVisitorMessage: async () => { throw new Error('jev down') }, onConsent: async () => {}, brandColors: async () => null, newVisitorToken: () => TOKEN,
+      onVisitorMessage: async () => { throw new Error('clef down') }, onConsent: async () => {}, brandColors: async () => null, newVisitorToken: () => TOKEN,
     }))
     expect((await call('POST', '/api/messages', { body: { text: 'Hi' } })).status).toBe(201)
     await settle()
@@ -265,7 +265,7 @@ describe('support public surface', () => {
     expect(html).toContain('--fg:#000000;')
   })
 
-  it('resume shows the chat as the visitor may see it: names, never ids or Jev’s answers', async () => {
+  it('resume shows the chat as the visitor may see it: names, never ids or Clef’s answers', async () => {
     await call('POST', '/api/messages', { body: { text: 'Hi' } })
     const [c] = await store.conversations({ limit: 1 })
     await store.updateConversation(c.id, { state: 'with_person', holderId: 'anna' })

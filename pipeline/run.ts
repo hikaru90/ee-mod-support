@@ -23,12 +23,12 @@ import type { VisitorMessageInput } from './index'
 /**
  * One fixed run per visitor message (plan §3.2), no agent and no model tools:
  *
- *   Jev understands (intent, area, mood, urgency) → knowledge search (allowlist only) → Jev answerable
- *   → the LLM writes from the passages → Jev answer_safe → escalation.ts's rules → the module's own
+ *   Clef understands (intent, area, mood, urgency) → knowledge search (allowlist only) → Clef answerable
+ *   → the LLM writes from the passages → Clef answer_safe → escalation.ts's rules → the module's own
  *   actions (reply, gap, contact, booking link, escalation).
  *
  * Every step's result is recorded per message (pipeline_step) before the next runs, so a re-run after
- * a crash reads what was decided and never asks, writes or sends twice. A Jev question that comes back
+ * a crash reads what was decided and never asks, writes or sends twice. A Clef question that comes back
  * `pending` (waits for a person) or `observed` (not enforced) is "couldn't decide": the bot does the safe
  * thing (the honest reply and a knowledge gap; a pro chat still has "Talk to a person"), never guesses.
  */
@@ -38,7 +38,7 @@ const HISTORY = 20
 type Understood = { intent: MessageIntent | null; area: string | null; mood: Mood | null; urgency: string | null }
 type Written = { text: string; costUsd: number }
 
-/** Jev's choice, or null for "couldn't decide" (pending / observed), each outcome named. */
+/** Clef's choice, or null for "couldn't decide" (pending / observed), each outcome named. */
 function choiceOf<C extends string>(r: ModuleDecisionResult<C>): C | null {
   switch (r.outcome) {
     case 'decided':
@@ -47,7 +47,7 @@ function choiceOf<C extends string>(r: ModuleDecisionResult<C>): C | null {
     case 'observed':
       return null
     default:
-      throw new Error(`support: Jev answered an unknown outcome ${(r as { outcome: unknown }).outcome}`)
+      throw new Error(`support: Clef answered an unknown outcome ${(r as { outcome: unknown }).outcome}`)
   }
 }
 
@@ -207,7 +207,7 @@ async function answer(d: PipelineDeps, conv: Conversation, msg: Message, base: M
     return
   }
 
-  // "Talk to a person" or Jev's wants_person: escalate before answering (pro only; escalation.ts).
+  // "Talk to a person" or Clef's wants_person: escalate before answering (pro only; escalation.ts).
   const early = shouldEscalate({ tier: conv.tier, talkToPerson, intent: u.intent, needsPerson: 'not_asked' })
   if (early.escalate) return escalated(d, conv, msg, once, early)
 
@@ -228,7 +228,7 @@ async function answer(d: PipelineDeps, conv: Conversation, msg: Message, base: M
     if (safe === 'safe') written = { text: withoutMarkers(w.text), sources: uniqueSources(citedPassages(w.text, passages)) }
   }
 
-  // Jev's needs_person, only where its answer changes something (pro, nothing escalated yet).
+  // Clef's needs_person, only where its answer changes something (pro, nothing escalated yet).
   const needsPerson: YesNo | 'not_asked' = askNeedsPerson({ tier: conv.tier, talkToPerson, intent: u.intent })
     ? await once('needs_person', async () =>
         choiceOf(await d.decide(NEEDS_PERSON, { ...base, intent: u.intent, mood: u.mood, aiCouldAnswer: written !== null })) ?? 'no',

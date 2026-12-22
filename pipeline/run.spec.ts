@@ -174,7 +174,7 @@ describe('one visitor message', () => {
     expect(asked).not.toContain('support.needs_person')
   })
 
-  it.each(['observed', 'pending'] as const)('Jev %s (couldn’t decide) never answers: honest reply + gap', async (outcome) => {
+  it.each(['observed', 'pending'] as const)('Clef %s (couldn’t decide) never answers: honest reply + gap', async (outcome) => {
     undecided = outcome
     const { c, m } = await chat()
     await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
@@ -300,7 +300,7 @@ describe('escalation (pro only)', () => {
     expect(pushed.map((p) => p.to)).toEqual(['ada'])
   })
 
-  it('Jev needs_person yes after the AI could not answer → escalates', async () => {
+  it('Clef needs_person yes after the AI could not answer → escalates', async () => {
     answers = { 'support.message_intent': 'problem', 'support.answerable': 'no', 'support.needs_person': 'yes' }
     const { c, m } = await chat(pro)
     await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })

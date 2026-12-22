@@ -34,7 +34,7 @@ export type PipelineStore = {
   step<T>(messageId: string, step: string): Promise<{ result: T } | null>
   /** Records a finished step; a second record of the same step keeps the first (answers it). */
   recordStep<T>(messageId: string, step: string, result: T, at: Date): Promise<T>
-  /** Jev's answers about a visitor message, for the desk (the decision log is the record). */
+  /** Clef's answers about a visitor message, for the desk (the decision log is the record). */
   setMessageAnswers(messageId: string, answers: Record<string, string>): Promise<void>
   // unfinished messages
   queue(p: Omit<Pending, 'attempts'>): Promise<void>

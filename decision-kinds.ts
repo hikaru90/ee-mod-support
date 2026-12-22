@@ -2,7 +2,7 @@ import { offerChoices, type DecisionKindSpec, type DecisionKindSpecOffered } fro
 import { SUPPORT_MODULE_ID } from './types'
 
 /**
- * Support's Jev kinds (plan §2.1–2.3), as plain specs the way traces ships its kind
+ * Support's Clef kinds (plan §2.1–2.3), as plain specs the way traces ships its kind
  * (contracts/sdk/official/decisions.ts): the core's catalog makes each a kind with defineDecisionKind
  * (it keeps a copy, modules/locked-decision-kinds/), and the pipeline asks through decisionsOf(ctx).
  *
@@ -13,11 +13,11 @@ import { SUPPORT_MODULE_ID } from './types'
  * company's support areas (rules.areas), passed with each call (`areas`), never a constant.
  *
  * What the log keeps (logInput): ids only. Visitor text is a stranger's words and may hold personal
- * data; it goes to Jev (state) and is never copied into the decision log. The conversation and message
+ * data; it goes to Clef (state) and is never copied into the decision log. The conversation and message
  * ids lead back to it while the chat is retained (rules.retentionMonths).
  */
 
-/** What Jev reads about one visitor message. */
+/** What Clef reads about one visitor message. */
 export type MessageInput = {
   conversationId: string
   messageId: string
@@ -68,7 +68,7 @@ export const MESSAGE_INTENT: DecisionKindSpec<MessageInput, MessageIntent> = {
   logInput: messageLog,
 }
 
-/** What Jev reads to pick a support area: the message and the company's areas (rules.areas) of this call. */
+/** What Clef reads to pick a support area: the message and the company's areas (rules.areas) of this call. */
 export type MessageAreaInput = MessageInput & { areas: readonly string[] }
 
 /** Which of the company's support areas a message is about; only the areas passed may be answered or labelled. */
