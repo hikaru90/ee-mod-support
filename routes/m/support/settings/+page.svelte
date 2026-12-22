@@ -1,7 +1,7 @@
 <script lang="ts">
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
   import { messageFns } from 'eigen-sdk/official'
-  import { Button, CopyButton, docTitle, enhance, ErrorNotice, Input, Label, PageFrame, PageHeader, resolve, Textarea, uiLocale, type PageProps, Heading } from 'eigen-sdk/official/ui'
+  import { Button, Checkbox, CopyButton, docTitle, enhance, ErrorNotice, Input, Label, NativeSelect, PageFrame, PageHeader, resolve, Textarea, uiLocale, type PageProps, Heading } from 'eigen-sdk/official/ui'
   import { supportMessages } from '../../../../messages'
   import type { SiteView } from '../../../../page-server'
   import type { actions, load } from './+page.server'
@@ -125,22 +125,22 @@
         <form method="post" action="?/duty" use:enhance class="space-y-3">
           <div class="space-y-1">
             <Label for="defaultPersonId">{m.support_duty_default()}</Label>
-            <select id="defaultPersonId" name="defaultPersonId" class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm">
+            <NativeSelect id="defaultPersonId" name="defaultPersonId" containerClass="w-full">
               <option value="" selected={data.duty.defaultPersonId === null}>{m.support_duty_none()}</option>
               {#each data.duty.members as p (p.id)}<option value={p.id} selected={data.duty.defaultPersonId === p.id}>{p.name}</option>{/each}
-            </select>
+            </NativeSelect>
           </div>
           <Heading level={3}>{m.support_duty_slots()}</Heading>
           <input type="hidden" name="slots" value={rows.length} />
           <ul class="space-y-2">
             {#each rows as row, i (i)}
               <li class="flex flex-wrap items-end gap-2">
-                <select aria-label={m.support_duty_person()} name={`slot-${i}-person`} bind:value={row.personId} class="h-9 rounded-md border border-input bg-background px-2 text-sm">
+                <NativeSelect aria-label={m.support_duty_person()} name={`slot-${i}-person`} bind:value={row.personId}>
                   {#each data.duty.members as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-                </select>
-                <select aria-label={m.support_duty_weekday()} name={`slot-${i}-weekday`} bind:value={row.weekday} class="h-9 rounded-md border border-input bg-background px-2 text-sm">
+                </NativeSelect>
+                <NativeSelect aria-label={m.support_duty_weekday()} name={`slot-${i}-weekday`} bind:value={row.weekday}>
                   {#each WEEKDAYS as d (d)}<option value={d}>{WEEKDAY[d]()}</option>{/each}
-                </select>
+                </NativeSelect>
                 <Input aria-label={m.support_duty_start()} class="w-24" name={`slot-${i}-start`} bind:value={row.start} />
                 <Input aria-label={m.support_duty_end()} class="w-24" name={`slot-${i}-end`} bind:value={row.end} />
                 <Input aria-label={m.support_duty_tz()} class="w-44" name={`slot-${i}-tz`} bind:value={row.timeZone} />
@@ -177,9 +177,9 @@
         </ul>
         <form method="post" action="?/overrideAdd" use:enhance class="flex flex-wrap items-end gap-2">
           {#if data.admin}
-            <select aria-label={m.support_override_cover()} name="personId" class="h-9 rounded-md border border-input bg-background px-2 text-sm">
+            <NativeSelect aria-label={m.support_override_cover()} name="personId">
               {#each data.duty.members as p (p.id)}<option value={p.id} selected={p.id === data.me}>{p.name}</option>{/each}
-            </select>
+            </NativeSelect>
           {/if}
           <div class="space-y-1"><Label for="from">{m.support_override_from()}</Label><Input id="from" type="date" name="from" required /></div>
           <div class="space-y-1"><Label for="to">{m.support_override_to()}</Label><Input id="to" type="date" name="to" required /></div>
@@ -205,12 +205,12 @@
         <div class="space-y-1 sm:col-span-2" data-testid="support-booking-page">
           <Label for="bookingPageId">{m.support_rules_booking()}</Label>
           {#if data.bookingPages?.ok}
-            <select id="bookingPageId" name="bookingPageId" class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm">
+            <NativeSelect id="bookingPageId" name="bookingPageId" containerClass="w-full">
               <option value="" selected={data.rules.bookingPageId === null}>{m.support_rules_booking_none()}</option>
               {#each data.bookingPages.value.pages as p (p.id)}
                 <option value={p.id} selected={data.rules.bookingPageId === p.id}>{p.title}{p.active ? '' : ` ${m.support_rules_booking_off()}`}</option>
               {/each}
-            </select>
+            </NativeSelect>
             <p class="text-xs text-muted-foreground">{m.support_rules_booking_help()}</p>
           {:else if data.bookingPages}
             <input type="hidden" name="bookingPageId" value={data.rules.bookingPageId ?? ''} />
@@ -222,12 +222,12 @@
         <div class="space-y-1 sm:col-span-2" data-testid="support-reply-from">
           <Label for="replyFrom">{m.support_rules_reply_from()}</Label>
           {#if data.senders?.ok}
-            <select id="replyFrom" name="replyFrom" class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm">
+            <NativeSelect id="replyFrom" name="replyFrom" containerClass="w-full">
               <option value="" selected={data.rules.replyFrom === null}>{m.support_rules_reply_from_none()}</option>
               {#each data.senders.value.senders as x (x.address)}
                 <option value={x.address} selected={data.rules.replyFrom === x.address}>{x.displayName ? `${x.displayName} <${x.address}>` : x.address}</option>
               {/each}
-            </select>
+            </NativeSelect>
             <p class="text-xs text-muted-foreground">{m.support_rules_reply_from_help()}</p>
           {:else if data.senders}
             <input type="hidden" name="replyFrom" value={data.rules.replyFrom ?? ''} />
@@ -284,24 +284,25 @@
                 <Label for={`accent-${s.id}`}>{m.support_style_accent()}</Label>
                 <div class="flex items-center gap-2">
                   <input id={`accent-${s.id}`} type="color" name="accentColor" value={styleFor(s).accentColor ?? '#444444'} oninput={(e) => edit(s, { accentColor: e.currentTarget.value })} />
-                  <label class="flex items-center gap-1 text-xs"><input type="checkbox" name="brandAccent" checked={styleFor(s).accentColor === null} onchange={(e) => edit(s, { accentColor: e.currentTarget.checked ? null : '#444444' })} />{m.support_style_brand_default()}</label>
+                  <Checkbox id={`brand-accent-${s.id}`} name="brandAccent" checked={styleFor(s).accentColor === null} onCheckedChange={(on) => edit(s, { accentColor: on ? null : '#444444' })} />
+                  <Label for={`brand-accent-${s.id}`}>{m.support_style_brand_default()}</Label>
                 </div>
               </div>
               <div class="space-y-1"><Label for={`radius-${s.id}`}>{m.support_style_radius()}</Label><Input id={`radius-${s.id}`} name="radius" type="number" min="0" max="32" value={styleFor(s).radius} oninput={(e) => edit(s, { radius: Number(e.currentTarget.value) })} /></div>
               <div class="space-y-1">
                 <Label for={`position-${s.id}`}>{m.support_style_position()}</Label>
-                <select id={`position-${s.id}`} name="position" value={styleFor(s).position} onchange={(e) => edit(s, { position: e.currentTarget.value as Style['position'] })} class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm">
+                <NativeSelect id={`position-${s.id}`} name="position" value={styleFor(s).position} onchange={(e) => edit(s, { position: e.currentTarget.value as Style['position'] })} containerClass="w-full">
                   <option value="bottom-right">{m.support_pos_bottom_right()}</option>
                   <option value="bottom-left">{m.support_pos_bottom_left()}</option>
-                </select>
+                </NativeSelect>
               </div>
               <div class="space-y-1">
                 <Label for={`icon-${s.id}`}>{m.support_style_icon()}</Label>
-                <select id={`icon-${s.id}`} name="launcherIcon" value={styleFor(s).launcherIcon} onchange={(e) => edit(s, { launcherIcon: e.currentTarget.value as Style['launcherIcon'] })} class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm">
+                <NativeSelect id={`icon-${s.id}`} name="launcherIcon" value={styleFor(s).launcherIcon} onchange={(e) => edit(s, { launcherIcon: e.currentTarget.value as Style['launcherIcon'] })} containerClass="w-full">
                   <option value="chat">{m.support_icon_chat()}</option>
                   <option value="help">{m.support_icon_help()}</option>
                   <option value="sparkle">{m.support_icon_sparkle()}</option>
-                </select>
+                </NativeSelect>
               </div>
               <div class="space-y-1"><Label for={`bot-${s.id}`}>{m.support_style_bot_name()}</Label><Input id={`bot-${s.id}`} name="botName" value={styleFor(s).botName} oninput={(e) => edit(s, { botName: e.currentTarget.value })} /></div>
               <div class="space-y-1"><Label for={`greeting-${s.id}`}>{m.support_style_greeting()}</Label><Input id={`greeting-${s.id}`} name="greeting" value={styleFor(s).greeting} oninput={(e) => edit(s, { greeting: e.currentTarget.value })} /></div>
@@ -324,10 +325,10 @@
         <form method="post" action="?/siteCreate" use:enhance class="space-y-2 border-t border-border pt-4">
           <div class="space-y-1">
             <Label for="new-kind">{m.support_site_kind()}</Label>
-            <select id="new-kind" name="kind" bind:value={newKind} class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" data-testid="support-new-kind">
+            <NativeSelect id="new-kind" name="kind" bind:value={newKind} containerClass="w-full" data-testid="support-new-kind">
               <option value="website">{m.support_kind_website()}</option>
               {#if !hasInstances}<option value="instances">{m.support_kind_instances()}</option>{/if}
-            </select>
+            </NativeSelect>
             <p class="text-xs text-muted-foreground">{newKind === 'instances' ? m.support_kind_instances_help() : m.support_kind_website_help()}</p>
           </div>
           <div class="space-y-1"><Label for="new-name">{m.support_site_name()}</Label><Input id="new-name" name="name" required /></div>
@@ -378,7 +379,10 @@
       <Heading level={2}>{m.support_knowledge_title()}</Heading>
       <p class="text-sm text-muted-foreground">{m.support_knowledge_intro()}</p>
       <form method="post" action="?/knowledge" use:enhance class="space-y-3">
-        <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="websitePages" checked={data.knowledge.websitePages} disabled={!data.admin} />{m.support_knowledge_website()}</label>
+        <div class="flex items-center gap-2">
+          <Checkbox id="websitePages" name="websitePages" checked={data.knowledge.websitePages} disabled={!data.admin} />
+          <Label for="websitePages">{m.support_knowledge_website()}</Label>
+        </div>
         <div class="space-y-1"><Label for="driveFolderId">{m.support_knowledge_drive()}</Label><Input id="driveFolderId" name="driveFolderId" value={data.knowledge.driveFolderId ?? ''} disabled={!data.admin} /></div>
         <div class="space-y-1">
           <Label for="wikiPages">{m.support_knowledge_wiki()}</Label>
