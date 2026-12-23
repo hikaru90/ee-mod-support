@@ -9,13 +9,19 @@ import { answerFailed, answerOrUnavailable } from './run'
  *  - re-run visitor messages whose run did not finish (a crash; idempotent per step, run.ts);
  *  - push the default person about waiting chats nobody took over in time (escalate.ts);
  *  - daily: delete conversations older than rules.retentionMonths;
- *  - hourly: bring the knowledge index in line with the allowlist.
+ *  - hourly, and in the next minute after the allowlist changed (knowledgeDue): bring the knowledge
+ *    index in line with the allowlist.
  */
 
 const RERUN_AFTER_MS = 2 * 60_000
 const MAX_ATTEMPTS = 5
 const DAY_MS = 86_400_000
 const HOUR_MS = 3_600_000
+
+const KNOWLEDGE_CHORE = 'knowledge'
+
+/** The allowlist changed: the next tick refreshes the index instead of waiting up to an hour. */
+export const knowledgeDue = (pipeline: PipelineDeps['pipeline']): Promise<void> => pipeline.choreRan(KNOWLEDGE_CHORE, new Date(0))
 
 /** The instant `months` calendar months before `now` (UTC). */
 export function monthsBefore(now: Date, months: number): Date {
@@ -69,10 +75,12 @@ export async function enforceRetention(d: PipelineDeps): Promise<number | null> 
 
 export async function refreshKnowledgeHourly(d: PipelineDeps): Promise<boolean> {
   const now = d.now()
-  const last = await d.pipeline.choreRanAt('knowledge')
+  const last = await d.pipeline.choreRanAt(KNOWLEDGE_CHORE)
   if (last && now.getTime() - last.getTime() < HOUR_MS) return false
+  // Noted before it runs: a source that can't be read fails every time, and must not re-read all the
+  // others every minute. The failure is still thrown.
+  await d.pipeline.choreRan(KNOWLEDGE_CHORE, now)
   await refreshKnowledge(d, await d.store.knowledgeSources())
-  await d.pipeline.choreRan('knowledge', now)
   return true
 }
 

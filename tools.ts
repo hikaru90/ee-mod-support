@@ -58,6 +58,10 @@ export type SupportDeps = {
   sendMail: (ctx: ToolContext, mail: { to: string; from: string; replyTo: string; subject: string; text: string; html: string }) => Promise<void>
   /** Whether the company's AI slots Support needs (SUPPORT_AI_SLOTS) resolve now; no model call. */
   aiReadiness: () => Promise<AiReadiness>
+  /** The allowlist changed: refresh the knowledge index with the next tick. */
+  knowledgeChanged: () => Promise<void>
+  /** This instance's public https origin (the widget line names it). */
+  installOrigin: () => Promise<string>
 }
 
 /** The sentence a refusal or a page shows for an AI that is not ready: every problem, then where to fix it. */
@@ -184,12 +188,17 @@ const gapWire = (g: Gap) => ({
   answeredBy: g.answeredBy,
 })
 
-const siteWire = (s: Site) => ({
+/** The line a company puts on its website (README); an instances site has none, its instances load the chat themselves. */
+export const installLine = (origin: string, s: Pick<Site, 'id' | 'kind'>): string | null =>
+  s.kind === 'website' ? `<script src="${origin}/pub/support/static/widget.js" data-site="${s.id}" async></script>` : null
+
+const siteWire = (s: Site, origin: string) => ({
   id: s.id,
   name: s.name,
   kind: s.kind,
   allowedOrigins: s.allowedOrigins,
   passIssuer: s.passIssuer,
+  installLine: installLine(origin, s),
   style: s.style,
   createdAt: s.createdAt.toISOString(),
 })
@@ -614,14 +623,15 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       name: 'support.sites_list',
       module: SUPPORT_MODULE_ID,
       summary:
-        'The sites (channels) the support chat runs on: id (the public data-site of the widget line), name, kind (website: allowed origins, anonymous visitors; instances: every hosted eigenEnterprise instance, proven by Cloud-signed passes from passIssuer), style.',
+        'The sites (channels) the support chat runs on: id (the public data-site of the widget line), name, kind (website: allowed origins, anonymous visitors; instances: every hosted eigenEnterprise instance, proven by Cloud-signed passes from passIssuer), style, and installLine: the line to put right before </body> on every page of a website (null for instances).',
       auditClass: 'read',
       permission: MEMBERS,
       inputSchema: none,
       handler: async (ctx, input) => {
         none.parse(input)
         const d = await deps()
-        return { sites: (await d.store.sites()).map(siteWire) }
+        const origin = await d.installOrigin()
+        return { sites: (await d.store.sites()).map((s) => siteWire(s, origin)) }
       },
     },
     {
@@ -659,7 +669,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
           if (i.passIssuer !== undefined) throw await refusal(ctx, 'invalid_input', 'srv_website_no_issuer')
           const allowedOrigins = [...new Set(await asInput(ctx, () => (i.allowedOrigins ?? []).map(originOf)))]
           const site = await d.store.addSite({ id: d.newSiteId(), name: i.name, kind: 'website', allowedOrigins, passIssuer: null, style: DEFAULT_STYLE, createdAt: at })
-          return { site: siteWire(site) }
+          return { site: siteWire(site, await d.installOrigin()) }
         }
         if (i.allowedOrigins?.length) throw await refusal(ctx, 'invalid_input', 'srv_instances_no_origins')
         if (i.passIssuer === undefined) throw await refusal(ctx, 'invalid_input', 'srv_instances_needs_issuer')
@@ -668,7 +678,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
         if ((await d.store.sites()).some((s) => s.kind === 'instances'))
           throw await refusal(ctx, 'invalid_input', 'srv_one_instances')
         const site = await d.store.addSite({ id: d.newSiteId(), name: i.name, kind: 'instances', allowedOrigins: [], passIssuer, style: DEFAULT_STYLE, createdAt: at })
-        return { site: siteWire(site) }
+        return { site: siteWire(site, await d.installOrigin()) }
       },
     },
     // The per-site secret is gone (owner, 2026-12-17; plan/phase-support-channels.md §1). These two stay
@@ -726,7 +736,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
           if (site.kind !== 'instances') throw await refusal(ctx, 'invalid_input', 'srv_website_no_issuer')
           patch.passIssuer = await asInput(ctx, () => issuerOf(i.passIssuer!))
         }
-        return { site: siteWire(await d.store.updateSite(i.siteId, patch)) }
+        return { site: siteWire(await d.store.updateSite(i.siteId, patch), await d.installOrigin()) }
       },
     },
     {
@@ -787,7 +797,10 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       outputSchema: knowledgeSchema,
       handler: async (ctx, input) => {
         const k = knowledgeSchema.parse(input)
-        return (await deps()).store.setKnowledgeSources({ ...k, wikiPages: [...new Set(k.wikiPages)] })
+        const d = await deps()
+        const set = await d.store.setKnowledgeSources({ ...k, wikiPages: [...new Set(k.wikiPages)] })
+        await d.knowledgeChanged()
+        return set
       },
     },
     {

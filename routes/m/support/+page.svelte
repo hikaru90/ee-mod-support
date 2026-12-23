@@ -219,7 +219,7 @@
       {#if !data.hasSite}
         <div class="space-y-2 px-2 py-4 text-sm text-muted-foreground" data-testid="support-conversations-empty">
           <p>{m.support_no_site()}</p>
-          <Button href={resolve('/m/support/settings')} variant="outline" data-testid="support-add-site">{m.support_no_site_action()}</Button>
+          {#if data.admin}<Button href="{resolve('/m/support/settings')}?add" variant="outline" data-testid="support-add-site">{m.support_no_site_action()}</Button>{/if}
         </div>
       {/if}
 

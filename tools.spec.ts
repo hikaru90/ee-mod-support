@@ -21,6 +21,7 @@ let tools: Map<string, ToolDescriptor>
 let n: number
 let fed: Array<{ conversationId: string; event: VisitorEvent }>
 let mails: Array<{ by: string; mail: unknown }>
+let knowledgeChanges: number
 let aiBroken: Partial<Record<'decision' | 'chat' | 'embedding', string>>
 
 // Refusals are the host's KernelError: the SDK test kernel binds that host (toolRefusal needs it).
@@ -35,6 +36,7 @@ beforeEach(() => {
   fed = []
   mails = []
   aiBroken = {}
+  knowledgeChanges = 0
   const feed = createMemoryFeed()
   const deps: SupportDeps = {
     now: () => NOW,
@@ -58,6 +60,8 @@ beforeEach(() => {
     senders: async () => [{ address: 'help@k.de', displayName: 'K Support', isDefault: false }],
     sendMail: async (ctx, mail) => void mails.push({ by: ctx.principal.id, mail }),
     aiReadiness: () => memoryAiReadiness(aiBroken).check(['decision', 'chat', 'embedding']),
+    knowledgeChanged: async () => void knowledgeChanges++,
+    installOrigin: async () => 'https://os.k.de',
   }
   tools = new Map(createSupportTools(async () => deps).map((t) => [t.name, t]))
 })
@@ -223,6 +227,8 @@ describe('sites', () => {
     const out = await run('support.site_create', ADA, { name: 'Shop', allowedOrigins: ['https://k.de/', 'https://k.de', 'http://localhost:5173'] })
     expect(out).toEqual({ site: expect.objectContaining({ id: 'site-1', name: 'Shop', kind: 'website', passIssuer: null, allowedOrigins: ['https://k.de', 'http://localhost:5173'] }) })
     expect(JSON.stringify(await run('support.sites_list', ANNA, {}))).not.toMatch(/secret/i)
+    // The line to install comes from the tool, so the agent and the CLI can hand it out like the page.
+    expect((await run('support.sites_list', ANNA, {})).sites[0].installLine).toBe('<script src="https://os.k.de/pub/support/static/widget.js" data-site="site-1" async></script>')
     await refused(run('support.site_create', ADA, { name: 'Shop', passIssuer: 'https://cloud.k.de' }), 'invalid_input', /no pass issuer/)
   })
 
@@ -307,6 +313,7 @@ describe('rules and knowledge', () => {
       driveFolderId: 'f1',
       wikiPages: ['faq', 'pricing'],
     })
+    expect(knowledgeChanges).toBe(1)
   })
 })
 

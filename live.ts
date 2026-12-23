@@ -5,11 +5,13 @@ import { cachedPassKeys } from './public/pass'
 // The pipeline stream implements the default export (pipeline/index.ts, the agreed interface).
 import onVisitorMessage, { onVisitorConsent } from './pipeline'
 import { randomBytes } from 'node:crypto'
-import { aiReadinessOf, backgroundOf, type OfficialModuleContext } from 'eigen-sdk/official'
+import { aiReadinessOf, backgroundOf, hubServices, type OfficialModuleContext } from 'eigen-sdk/official'
 import { PgSupportStore } from './db-store'
 import { SUPPORT_AI_SLOTS } from './types'
 import { supportFeed } from './feed'
+import { knowledgeDue } from './pipeline/chores'
 import { fileDeskAnswer } from './pipeline/desk-answers'
+import { PgPipelineStore } from './pipeline/store'
 import { brandColors, emailSenders, ownerBookingPages, pipelineDeps, sendMailAs } from './pipeline/live'
 
 /**
@@ -56,6 +58,8 @@ export async function supportDeps(): Promise<SupportDeps> {
     members: () => ctx.people.members(),
     feed: supportFeed,
     fileDeskAnswer: async (call, input) => fileDeskAnswer(await pipelineDeps(), { ...input, filedBy: call.principal.id }),
+    knowledgeChanged: () => knowledgeDue(new PgPipelineStore(ctx.data.db())),
+    installOrigin: () => hubServices(ctx).origin(),
     bookingPages: ownerBookingPages,
     senders: emailSenders,
     sendMail: sendMailAs,

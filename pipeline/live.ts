@@ -33,6 +33,10 @@ import { tick } from './chores'
  *    marked via module: the bot itself holds no registry and no rights (plan §2.4, §3.2).
  *  - The feed: the module's process feed (`supportFeed`, feed.ts, visitor-surface stream).
  *  - Do-not-disturb: Messages' presence tracker (presenceOf(ctx)).
+ *  - Scope: the pipeline runs after the visitor's request has ended, and on the tick, where the core has
+ *    no database scope and every one of these calls throws "getDb() was called outside an active request".
+ *    So each call that reaches the core runs in the scope of the person it acts for (`asOwner`, asPerson),
+ *    one call at a time: no connection is held between them.
  */
 
 const TASK_ANSWER = 'support.answer'
@@ -44,6 +48,12 @@ async function owner(ctx: OfficialModuleContext): Promise<string> {
   return id
 }
 
+/** Runs `fn` in the owner's database scope (see Scope above) with their id. */
+async function asOwner<T>(ctx: OfficialModuleContext, fn: (ownerId: string) => Promise<T>): Promise<T> {
+  const id = await owner(ctx)
+  return ctx.people.asPerson(id, () => fn(id))
+}
+
 async function asCompany(ctx: OfficialModuleContext): Promise<RegistryCall> {
   return {
     principal: { id: await owner(ctx), kind: 'human', roles: ['admin'], via: 'module', moduleId: SUPPORT_MODULE_ID },
@@ -52,7 +62,7 @@ async function asCompany(ctx: OfficialModuleContext): Promise<RegistryCall> {
 }
 
 const run = async <T>(ctx: OfficialModuleContext, tool: string, input: unknown, shape: z.ZodType<T>): Promise<T> => {
-  const out = await ctx.registry.execute(tool, input, await asCompany(ctx))
+  const out = await asOwner(ctx, async () => ctx.registry.execute(tool, input, await asCompany(ctx)))
   const parsed = shape.safeParse(out)
   if (!parsed.success) throw new Error(`support: ${tool} answered an unexpected shape: ${parsed.error.message}`)
   return parsed.data
@@ -164,30 +174,35 @@ export async function pipelineDeps(): Promise<PipelineDeps> {
     now: () => new Date(),
     store: new PgSupportStore(ctx.data.db()),
     pipeline: new PgPipelineStore(ctx.data.db()),
-    decide: async (kind, input) => decisionsOf(ctx).decide(kind, input, { requestedBy: await owner(ctx) }),
+    decide: async (kind, input) => asOwner(ctx, (requestedBy) => decisionsOf(ctx).decide(kind, input, { requestedBy })),
     write: async (messages) => {
-      const response = await ctx.llm.chat({ userId: await owner(ctx), messages, task: TASK_ANSWER, temperature: 0.2, maxTokens: 700 })
+      const response = await asOwner(ctx, (userId) => ctx.llm.chat({ userId, messages, task: TASK_ANSWER, temperature: 0.2, maxTokens: 700 }))
       const text = extractChatContent(response).trim()
       if (!text) throw new Error('support: the model wrote an empty answer')
       return { text, costUsd: costOf(response) }
     },
-    embed: async (inputs, billTo) => embeddingsOf(ctx).embed(billTo ?? (await owner(ctx)), inputs, TASK_KNOWLEDGE),
+    embed: async (inputs, billTo) => {
+      const payer = billTo ?? (await owner(ctx))
+      return ctx.people.asPerson(payer, () => embeddingsOf(ctx).embed(payer, inputs, TASK_KNOWLEDGE))
+    },
     publish: (conversationId, event) => supportFeed.publish(conversationId, event),
     emit: (type, payload) => ctx.events.emit(type, payload),
-    push: (personId, payload) => ctx.push.toPerson(personId, payload),
-    aiReadiness: () => aiReadinessOf(ctx).check([...SUPPORT_AI_SLOTS]),
+    push: (personId, payload) => ctx.people.asPerson(personId, () => ctx.push.toPerson(personId, payload)),
+    aiReadiness: () => asOwner(ctx, () => aiReadinessOf(ctx).check([...SUPPORT_AI_SLOTS])),
     localeOf: (personId) => personLocale(personId),
     notifyAdmins: async (notice) => {
       const admins = (await ctx.people.members()).filter((m) => m.roles.includes('admin'))
       if (!admins.length) throw new Error('support: the company has no admin to tell that its AI is not ready')
-      for (const a of admins) await notificationsOf(ctx).notify(a.id, notice(await personLocale(a.id)))
+      for (const a of admins) await ctx.people.asPerson(a.id, async () => notificationsOf(ctx).notify(a.id, notice(await personLocale(a.id))))
     },
     isAway: async (personId) => (await presenceOf(ctx).tracker()).get(personId).doNotDisturb,
     createContact: async ({ name, email, why }) => {
-      await ctx.registry.execute(
-        'contacts.create',
-        { name, channels: [{ type: 'email', value: email }], met_how: 'Website support chat', why_relevant: why, stage: 'inbox', via: 'message' },
-        await asCompany(ctx),
+      await asOwner(ctx, async () =>
+        ctx.registry.execute(
+          'contacts.create',
+          { name, channels: [{ type: 'email', value: email }], met_how: 'Website support chat', why_relevant: why, stage: 'inbox', via: 'message' },
+          await asCompany(ctx),
+        ),
       )
     },
     bookingLink: async (bookingPageId) => {

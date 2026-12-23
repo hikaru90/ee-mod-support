@@ -2,6 +2,7 @@
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
   import { messageFns } from 'eigen-sdk/official'
   import { Button, Checkbox, CopyButton, docTitle, enhance, ErrorNotice, Input, Label, NativeSelect, PageFrame, PageHeader, resolve, Textarea, uiLocale, type PageProps, Heading } from 'eigen-sdk/official/ui'
+  import AddChatDialog from '../../../../components/add-chat-dialog.svelte'
   import { supportMessages } from '../../../../messages'
   import type { SiteView } from '../../../../page-server'
   import type { actions, load } from './+page.server'
@@ -64,13 +65,19 @@
 
   const failure = $derived(form && 'error' in form ? form : null)
   const saved = $derived(form && 'ok' in form ? form.action : null)
-  const origin = typeof location === 'undefined' ? '' : location.origin
-  const widgetLine = (siteId: string) => `<script src="${origin}/pub/support/static/widget.js" data-site="${siteId}" async></` + 'script>'
-  // The kind of the site being added: a website (origins) or the eigenEnterprise-customers channel (pass issuer).
-  let newKind = $state<'website' | 'instances'>('website')
-  // At most one eigenEnterprise-customers channel (support.site_create refuses a second); its issuer starts as Cloud's address.
-  const hasInstances = $derived(data.sites.some((s) => s.kind === 'instances'))
-  const CLOUD_ISSUER = 'https://cloud.eigenenterprise.app'
+  const hasKnowledge = $derived(data.knowledge.websitePages || data.knowledge.driveFolderId !== null || data.knowledge.wikiPages.length > 0)
+  // "Add a support chat" and each website's installation guide share one dialog (components/add-chat-dialog.svelte).
+  // The desk's button opens it with ?add.
+  let adding = $state(data.add && data.admin && data.readiness.ready)
+  let guide = $state<string | null>(null)
+  function showGuide(siteId: string | null) {
+    guide = siteId
+    adding = true
+  }
+  function toKnowledge() {
+    adding = false
+    document.getElementById('support-knowledge')?.scrollIntoView({ behavior: 'smooth' })
+  }
 </script>
 
 <svelte:head><title>{docTitle(m.support_settings_title())}</title></svelte:head>
@@ -106,6 +113,115 @@
     {#if failure}
       <ErrorNotice class="text-xs" error={failure.error} agent={failure.agent ?? null} attempted={ATTEMPTED[failure.action as keyof typeof ATTEMPTED]()} />
     {/if}
+
+    <!-- Websites + look -->
+    <section class="space-y-4 rounded-2xl border border-border bg-card p-5" data-testid="support-sites">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <Heading level={2}>{m.support_sites_title()}</Heading>
+        {#if data.admin}<Button type="button" disabled={!data.readiness.ready} onclick={() => showGuide(null)} data-testid="support-new-chat">{m.support_add_chat()}</Button>{/if}
+      </div>
+      {#each data.sites as s (s.id)}
+        <article class="space-y-3 border-t border-border pt-4 first:border-t-0 first:pt-0" data-testid="support-site" data-kind={s.kind}>
+          <p class="text-xs font-medium text-muted-foreground">{s.kind === 'instances' ? m.support_kind_instances() : m.support_kind_website()}</p>
+          {#if s.kind === 'instances'}
+            <p class="text-xs text-muted-foreground">{m.support_instances_explained({ issuer: s.passIssuer ?? '' })}</p>
+          {:else}
+            {#if data.readiness.ready}
+              <p class="text-xs text-muted-foreground">{m.support_embed_line()}</p>
+              <div class="flex items-center gap-2"><code class="text-xs [overflow-wrap:anywhere]">{s.installLine}</code><CopyButton value={s.installLine ?? ''} label={m.support_embed_line()} /></div>
+              <Button type="button" variant="outline" onclick={() => showGuide(s.id)} data-testid="support-open-guide">{m.support_guide_button()}</Button>
+            {:else}
+              <p class="text-xs text-muted-foreground" data-testid="support-embed-hidden">{m.support_embed_hidden()}</p>
+            {/if}
+          {/if}
+          {#if data.admin}
+            <form method="post" action="?/siteUpdate" use:enhance class="space-y-2">
+              <input type="hidden" name="siteId" value={s.id} />
+              <div class="space-y-1"><Label for={`name-${s.id}`}>{m.support_site_name()}</Label><Input id={`name-${s.id}`} name="name" value={s.name} /></div>
+              {#if s.kind === 'instances'}
+                <div class="space-y-1">
+                  <Label for={`issuer-${s.id}`}>{m.support_site_issuer()}</Label>
+                  <Input id={`issuer-${s.id}`} name="passIssuer" type="url" value={s.passIssuer ?? ''} required />
+                  <p class="text-xs text-muted-foreground">{m.support_site_issuer_help()}</p>
+                </div>
+              {:else}
+                <div class="space-y-1">
+                  <Label for={`origins-${s.id}`}>{m.support_site_origins()}</Label>
+                  <Textarea id={`origins-${s.id}`} name="origins" rows={2} value={s.allowedOrigins.join('\n')} />
+                  <p class="text-xs text-muted-foreground">{m.support_site_origins_help()}</p>
+                </div>
+              {/if}
+              <Button type="submit">{m.support_save()}</Button>
+            </form>
+
+            <form method="post" action="?/style" use:enhance class="grid gap-3 border-t border-border pt-3 sm:grid-cols-2" onfocusin={() => (previewSite = s.id)}>
+              <Heading level={3} class="sm:col-span-2">{m.support_style_title()}</Heading>
+              <input type="hidden" name="siteId" value={s.id} />
+              <div class="space-y-1">
+                <Label for={`accent-${s.id}`}>{m.support_style_accent()}</Label>
+                <div class="flex items-center gap-2">
+                  <input id={`accent-${s.id}`} type="color" name="accentColor" value={styleFor(s).accentColor ?? '#444444'} oninput={(e) => edit(s, { accentColor: e.currentTarget.value })} />
+                  <Checkbox id={`brand-accent-${s.id}`} name="brandAccent" checked={styleFor(s).accentColor === null} onCheckedChange={(on) => edit(s, { accentColor: on ? null : '#444444' })} />
+                  <Label for={`brand-accent-${s.id}`}>{m.support_style_brand_default()}</Label>
+                </div>
+              </div>
+              <div class="space-y-1"><Label for={`radius-${s.id}`}>{m.support_style_radius()}</Label><Input id={`radius-${s.id}`} name="radius" type="number" min="0" max="32" value={styleFor(s).radius} oninput={(e) => edit(s, { radius: Number(e.currentTarget.value) })} /></div>
+              <div class="space-y-1">
+                <Label for={`position-${s.id}`}>{m.support_style_position()}</Label>
+                <NativeSelect id={`position-${s.id}`} name="position" value={styleFor(s).position} onchange={(e) => edit(s, { position: e.currentTarget.value as Style['position'] })} containerClass="w-full">
+                  <option value="bottom-right">{m.support_pos_bottom_right()}</option>
+                  <option value="bottom-left">{m.support_pos_bottom_left()}</option>
+                </NativeSelect>
+              </div>
+              <div class="space-y-1">
+                <Label for={`icon-${s.id}`}>{m.support_style_icon()}</Label>
+                <NativeSelect id={`icon-${s.id}`} name="launcherIcon" value={styleFor(s).launcherIcon} onchange={(e) => edit(s, { launcherIcon: e.currentTarget.value as Style['launcherIcon'] })} containerClass="w-full">
+                  <option value="chat">{m.support_icon_chat()}</option>
+                  <option value="help">{m.support_icon_help()}</option>
+                  <option value="sparkle">{m.support_icon_sparkle()}</option>
+                </NativeSelect>
+              </div>
+              <div class="space-y-1"><Label for={`bot-${s.id}`}>{m.support_style_bot_name()}</Label><Input id={`bot-${s.id}`} name="botName" value={styleFor(s).botName} oninput={(e) => edit(s, { botName: e.currentTarget.value })} /></div>
+              <div class="space-y-1"><Label for={`greeting-${s.id}`}>{m.support_style_greeting()}</Label><Input id={`greeting-${s.id}`} name="greeting" value={styleFor(s).greeting} oninput={(e) => edit(s, { greeting: e.currentTarget.value })} /></div>
+              <div class="space-y-1 sm:col-span-2">
+                <Label for={`questions-${s.id}`}>{m.support_style_questions()}</Label>
+                <Textarea id={`questions-${s.id}`} name="suggestedQuestions" rows={3} value={styleFor(s).suggestedQuestions.join('\n')}
+                  oninput={(e) => edit(s, { suggestedQuestions: e.currentTarget.value.split('\n').map((l) => l.trim()).filter(Boolean) })} />
+              </div>
+              <div class="sm:col-span-2"><Button type="submit">{m.support_save()}</Button>{@render savedNote('style')}</div>
+            </form>
+          {:else}
+            <p class="text-sm">{s.name}: {s.kind === 'instances' ? s.passIssuer : s.allowedOrigins.join(', ')}</p>
+          {/if}
+        </article>
+      {:else}
+        <p class="text-sm text-muted-foreground">{m.support_sites_none()}</p>
+      {/each}
+
+      {#if preview}
+        {@const st = styleFor(preview)}
+        <div class="space-y-1 border-t border-border pt-4">
+          <p class="text-xs text-muted-foreground">{m.support_preview()}</p>
+          <div class="relative h-64 overflow-hidden rounded-xl border border-border bg-muted/40" data-testid="support-preview">
+            <div
+              class="absolute bottom-16 w-60 border border-border bg-background p-3 text-sm shadow-sm {st.position === 'bottom-left' ? 'left-3' : 'right-3'}"
+              style:border-radius={`${st.radius}px`}
+            >
+              <p class="text-xs font-medium">{st.botName}</p>
+              <p class="mt-1">{st.greeting}</p>
+              <ul class="mt-2 space-y-1">
+                {#each st.suggestedQuestions as q (q)}<li class="rounded border border-border px-2 py-1 text-xs">{q}</li>{/each}
+              </ul>
+            </div>
+            <div
+              class="absolute bottom-3 size-11 rounded-full {st.position === 'bottom-left' ? 'left-3' : 'right-3'} {st.accentColor ? '' : 'bg-primary'}"
+              style:background-color={st.accentColor ?? undefined}
+              aria-hidden="true"
+            ></div>
+          </div>
+        </div>
+      {/if}
+    </section>
 
     <!-- Duty -->
     <section class="space-y-4 rounded-2xl border border-border bg-card p-5" data-testid="support-duty">
@@ -241,141 +357,8 @@
       </form>
     </section>
 
-    <!-- Websites + look -->
-    <section class="space-y-4 rounded-2xl border border-border bg-card p-5" data-testid="support-sites">
-      <Heading level={2}>{m.support_sites_title()}</Heading>
-      {#each data.sites as s (s.id)}
-        <article class="space-y-3 border-t border-border pt-4 first:border-t-0 first:pt-0" data-testid="support-site" data-kind={s.kind}>
-          <p class="text-xs font-medium text-muted-foreground">{s.kind === 'instances' ? m.support_kind_instances() : m.support_kind_website()}</p>
-          {#if s.kind === 'instances'}
-            <p class="text-xs text-muted-foreground">{m.support_instances_explained({ issuer: s.passIssuer ?? '' })}</p>
-          {:else}
-            {#if data.readiness.ready}
-              <p class="text-xs text-muted-foreground">{m.support_embed_line()}</p>
-              <div class="flex items-center gap-2"><code class="text-xs [overflow-wrap:anywhere]">{widgetLine(s.id)}</code><CopyButton value={widgetLine(s.id)} label={m.support_embed_line()} /></div>
-            {:else}
-              <p class="text-xs text-muted-foreground" data-testid="support-embed-hidden">{m.support_embed_hidden()}</p>
-            {/if}
-          {/if}
-          {#if data.admin}
-            <form method="post" action="?/siteUpdate" use:enhance class="space-y-2">
-              <input type="hidden" name="siteId" value={s.id} />
-              <div class="space-y-1"><Label for={`name-${s.id}`}>{m.support_site_name()}</Label><Input id={`name-${s.id}`} name="name" value={s.name} /></div>
-              {#if s.kind === 'instances'}
-                <div class="space-y-1">
-                  <Label for={`issuer-${s.id}`}>{m.support_site_issuer()}</Label>
-                  <Input id={`issuer-${s.id}`} name="passIssuer" type="url" value={s.passIssuer ?? ''} required />
-                  <p class="text-xs text-muted-foreground">{m.support_site_issuer_help()}</p>
-                </div>
-              {:else}
-                <div class="space-y-1">
-                  <Label for={`origins-${s.id}`}>{m.support_site_origins()}</Label>
-                  <Textarea id={`origins-${s.id}`} name="origins" rows={2} value={s.allowedOrigins.join('\n')} />
-                  <p class="text-xs text-muted-foreground">{m.support_site_origins_help()}</p>
-                </div>
-              {/if}
-              <Button type="submit">{m.support_save()}</Button>
-            </form>
-
-            <form method="post" action="?/style" use:enhance class="grid gap-3 border-t border-border pt-3 sm:grid-cols-2" onfocusin={() => (previewSite = s.id)}>
-              <Heading level={3} class="sm:col-span-2">{m.support_style_title()}</Heading>
-              <input type="hidden" name="siteId" value={s.id} />
-              <div class="space-y-1">
-                <Label for={`accent-${s.id}`}>{m.support_style_accent()}</Label>
-                <div class="flex items-center gap-2">
-                  <input id={`accent-${s.id}`} type="color" name="accentColor" value={styleFor(s).accentColor ?? '#444444'} oninput={(e) => edit(s, { accentColor: e.currentTarget.value })} />
-                  <Checkbox id={`brand-accent-${s.id}`} name="brandAccent" checked={styleFor(s).accentColor === null} onCheckedChange={(on) => edit(s, { accentColor: on ? null : '#444444' })} />
-                  <Label for={`brand-accent-${s.id}`}>{m.support_style_brand_default()}</Label>
-                </div>
-              </div>
-              <div class="space-y-1"><Label for={`radius-${s.id}`}>{m.support_style_radius()}</Label><Input id={`radius-${s.id}`} name="radius" type="number" min="0" max="32" value={styleFor(s).radius} oninput={(e) => edit(s, { radius: Number(e.currentTarget.value) })} /></div>
-              <div class="space-y-1">
-                <Label for={`position-${s.id}`}>{m.support_style_position()}</Label>
-                <NativeSelect id={`position-${s.id}`} name="position" value={styleFor(s).position} onchange={(e) => edit(s, { position: e.currentTarget.value as Style['position'] })} containerClass="w-full">
-                  <option value="bottom-right">{m.support_pos_bottom_right()}</option>
-                  <option value="bottom-left">{m.support_pos_bottom_left()}</option>
-                </NativeSelect>
-              </div>
-              <div class="space-y-1">
-                <Label for={`icon-${s.id}`}>{m.support_style_icon()}</Label>
-                <NativeSelect id={`icon-${s.id}`} name="launcherIcon" value={styleFor(s).launcherIcon} onchange={(e) => edit(s, { launcherIcon: e.currentTarget.value as Style['launcherIcon'] })} containerClass="w-full">
-                  <option value="chat">{m.support_icon_chat()}</option>
-                  <option value="help">{m.support_icon_help()}</option>
-                  <option value="sparkle">{m.support_icon_sparkle()}</option>
-                </NativeSelect>
-              </div>
-              <div class="space-y-1"><Label for={`bot-${s.id}`}>{m.support_style_bot_name()}</Label><Input id={`bot-${s.id}`} name="botName" value={styleFor(s).botName} oninput={(e) => edit(s, { botName: e.currentTarget.value })} /></div>
-              <div class="space-y-1"><Label for={`greeting-${s.id}`}>{m.support_style_greeting()}</Label><Input id={`greeting-${s.id}`} name="greeting" value={styleFor(s).greeting} oninput={(e) => edit(s, { greeting: e.currentTarget.value })} /></div>
-              <div class="space-y-1 sm:col-span-2">
-                <Label for={`questions-${s.id}`}>{m.support_style_questions()}</Label>
-                <Textarea id={`questions-${s.id}`} name="suggestedQuestions" rows={3} value={styleFor(s).suggestedQuestions.join('\n')}
-                  oninput={(e) => edit(s, { suggestedQuestions: e.currentTarget.value.split('\n').map((l) => l.trim()).filter(Boolean) })} />
-              </div>
-              <div class="sm:col-span-2"><Button type="submit">{m.support_save()}</Button>{@render savedNote('style')}</div>
-            </form>
-          {:else}
-            <p class="text-sm">{s.name}: {s.kind === 'instances' ? s.passIssuer : s.allowedOrigins.join(', ')}</p>
-          {/if}
-        </article>
-      {:else}
-        <p class="text-sm text-muted-foreground">{m.support_sites_none()}</p>
-      {/each}
-
-      {#if data.admin}
-        <form method="post" action="?/siteCreate" use:enhance class="space-y-2 border-t border-border pt-4">
-          <div class="space-y-1">
-            <Label for="new-kind">{m.support_site_kind()}</Label>
-            <NativeSelect id="new-kind" name="kind" bind:value={newKind} containerClass="w-full" data-testid="support-new-kind">
-              <option value="website">{m.support_kind_website()}</option>
-              {#if !hasInstances}<option value="instances">{m.support_kind_instances()}</option>{/if}
-            </NativeSelect>
-            <p class="text-xs text-muted-foreground">{newKind === 'instances' ? m.support_kind_instances_help() : m.support_kind_website_help()}</p>
-          </div>
-          <div class="space-y-1"><Label for="new-name">{m.support_site_name()}</Label><Input id="new-name" name="name" required /></div>
-          {#if newKind === 'instances'}
-            <div class="space-y-1">
-              <Label for="new-issuer">{m.support_site_issuer()}</Label>
-              <Input id="new-issuer" name="passIssuer" type="url" required value={CLOUD_ISSUER} />
-              <p class="text-xs text-muted-foreground">{m.support_site_issuer_help()}</p>
-            </div>
-          {:else}
-            <div class="space-y-1">
-              <Label for="new-origins">{m.support_site_origins()}</Label>
-              <Textarea id="new-origins" name="origins" rows={2} placeholder="https://example.com" />
-              <p class="text-xs text-muted-foreground">{m.support_site_origins_help()}</p>
-            </div>
-          {/if}
-          <Button type="submit" data-testid="support-add-site">{m.support_site_add()}</Button>
-        </form>
-      {/if}
-
-      {#if preview}
-        {@const st = styleFor(preview)}
-        <div class="space-y-1 border-t border-border pt-4">
-          <p class="text-xs text-muted-foreground">{m.support_preview()}</p>
-          <div class="relative h-64 overflow-hidden rounded-xl border border-border bg-muted/40" data-testid="support-preview">
-            <div
-              class="absolute bottom-16 w-60 border border-border bg-background p-3 text-sm shadow-sm {st.position === 'bottom-left' ? 'left-3' : 'right-3'}"
-              style:border-radius={`${st.radius}px`}
-            >
-              <p class="text-xs font-medium">{st.botName}</p>
-              <p class="mt-1">{st.greeting}</p>
-              <ul class="mt-2 space-y-1">
-                {#each st.suggestedQuestions as q (q)}<li class="rounded border border-border px-2 py-1 text-xs">{q}</li>{/each}
-              </ul>
-            </div>
-            <div
-              class="absolute bottom-3 size-11 rounded-full {st.position === 'bottom-left' ? 'left-3' : 'right-3'} {st.accentColor ? '' : 'bg-primary'}"
-              style:background-color={st.accentColor ?? undefined}
-              aria-hidden="true"
-            ></div>
-          </div>
-        </div>
-      {/if}
-    </section>
-
     <!-- Knowledge -->
-    <section class="space-y-4 rounded-2xl border border-border bg-card p-5" data-testid="support-knowledge">
+    <section class="space-y-4 rounded-2xl border border-border bg-card p-5" id="support-knowledge" data-testid="support-knowledge">
       <Heading level={2}>{m.support_knowledge_title()}</Heading>
       <p class="text-sm text-muted-foreground">{m.support_knowledge_intro()}</p>
       <form method="post" action="?/knowledge" use:enhance class="space-y-3">
@@ -394,3 +377,7 @@
     </section>
   </div>
 </PageFrame>
+
+{#if data.admin}
+  <AddChatDialog bind:open={adding} bind:guide sites={data.sites} {hasKnowledge} onKnowledge={toKnowledge} />
+{/if}

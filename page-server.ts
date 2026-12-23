@@ -107,7 +107,7 @@ export type StyleView = {
   greeting: string
   suggestedQuestions: string[]
 }
-export type SiteView = { id: string; name: string; kind: 'website' | 'instances'; allowedOrigins: string[]; passIssuer: string | null; style: StyleView; createdAt: string }
+export type SiteView = { id: string; name: string; kind: 'website' | 'instances'; allowedOrigins: string[]; passIssuer: string | null; /** The line a website is given; null for the customers channel. */ installLine: string | null; style: StyleView; createdAt: string }
 export type DutyView = {
   defaultPersonId: string | null
   slots: Array<{ id: string; personId: string; weekday: number; start: string; end: string; timeZone: string }>

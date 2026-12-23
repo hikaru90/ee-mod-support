@@ -33,7 +33,7 @@ async function choices<T>(ctx: RegistryCall, attempted: string, tool: string): P
   }
 }
 
-export const load = (async ({ locals, request }) => {
+export const load = (async ({ locals, request, url }) => {
   const { ctx, admin, locale } = await member({ locals, request })
   const [readiness, duty, who, rules, sites, knowledge] = await Promise.all([
     run<ReadinessView>(ctx, 'support.ai_readiness', {}),
@@ -50,7 +50,8 @@ export const load = (async ({ locals, request }) => {
         choices<{ senders: SenderView[] }>(ctx, serverMessages.t('page_listing_senders', locale), 'support.reply_senders'),
       ])
     : [null, null]
-  return { admin, me: ctx.principal.id, readiness, duty, who, rules, sites: sites.sites, knowledge, bookingPages, senders }
+  // ?add: the desk's "Add a support chat" opens the dialog.
+  return { add: url.searchParams.has('add'), admin, me: ctx.principal.id, readiness, duty, who, rules, sites: sites.sites, knowledge, bookingPages, senders }
 }) satisfies PageServerLoad
 
 const int = (form: FormData, name: string): number => {

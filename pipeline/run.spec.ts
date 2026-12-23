@@ -5,7 +5,7 @@ import type { VisitorEvent } from '../feed'
 import { InMemorySupportStore } from '../memory-store'
 import { conversation, site } from '../store-contract'
 import type { Conversation, Message, SupportEvent } from '../types'
-import { enforceRetention, monthsBefore, rerunPending, tick } from './chores'
+import { enforceRetention, knowledgeDue, monthsBefore, rerunPending, tick } from './chores'
 import type { PipelineDeps } from './deps'
 import { fileDeskAnswer } from './desk-answers'
 import { checkPickups } from './escalate'
@@ -485,6 +485,11 @@ describe('desk answers, knowledge, chores', () => {
     await pipeline.choreRan('knowledge', new Date(0))
     await expect(tick(d)).rejects.toThrow(/knowledge: .*website: website down/)
     expect(pipeline.deleted).toHaveLength(1)
+    // A source that can't be read is tried again in an hour, not every minute ...
+    await expect(tick(d)).resolves.toBeUndefined()
+    // ... or at once when the allowlist changed.
+    await knowledgeDue(pipeline)
+    await expect(tick(d)).rejects.toThrow(/website down/)
   })
 })
 
