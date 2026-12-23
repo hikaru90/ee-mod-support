@@ -30,6 +30,8 @@ export type PipelineDeps = {
   notify: (personId: string, notice: ModuleNoticeInput) => Promise<void>
   /** One email to a member's own address, from the company's default sender (mailOf(ctx).company). */
   mailPerson: (personId: string, mail: { subject: string; text: string; html: string }) => Promise<'sent' | 'not_set_up' | 'suppressed'>
+  /** The company's name (Settings → Company): who the chat speaks for. */
+  companyName: () => Promise<string>
   /** The company's owner: the default person while none is chosen. */
   ownerId: () => Promise<string>
   /** This instance's address, for links in an email. */

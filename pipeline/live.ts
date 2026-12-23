@@ -111,6 +111,9 @@ export const carriedFor = (call: ToolContext): RegistryCall => ({
   requestId: call.requestId,
 })
 
+// As the core's settings.get answers it (src/lib/kernel/settings-tools.ts); only the name is read.
+const companySettings = z.object({ company: z.object({ name: z.string().min(1) }).passthrough() }).passthrough()
+
 const folderRef = z.object({ id: z.string(), name: z.string() })
 const folderItems = z.array(folderRef.extend({ type: z.enum(['file', 'folder']) }).passthrough())
 const driveLevel = z.object({ folder: folderRef.passthrough().nullable(), path: z.array(folderRef.passthrough()), items: folderItems }).passthrough()
@@ -232,6 +235,7 @@ export async function pipelineDeps(): Promise<PipelineDeps> {
         const { status } = mailResult.parse(await company.send({ to, ...mail }))
         return status === 'suppressed' ? 'suppressed' : 'sent'
       }),
+    companyName: async () => (await run(ctx, 'settings.get', {}, companySettings)).company.name,
     ownerId: () => owner(ctx),
     origin,
     aiReadiness: () => asOwner(ctx, () => aiReadinessOf(ctx).check([...SUPPORT_AI_SLOTS])),

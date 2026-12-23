@@ -33,9 +33,9 @@ beforeEach(() => {
       uiLocale: async () => 'en',
       asPerson: (id, fn) => scope.run(id, fn),
     },
-    registry: async () => {
+    registry: async (tool) => {
       inScope('owner')
-      return {}
+      return tool === 'settings.get' ? { company: { name: 'K GmbH', hasLogo: false } } : {}
     },
     llm: {
       chat: (async () => {
@@ -63,6 +63,7 @@ describe('the pipeline’s calls into the core, outside any request', () => {
     expect(scope.getStore()).toBeUndefined()
     await expect(d.decide(MOOD, { conversationId: 'c', messageId: 'm', text: 'hi', history: [] })).resolves.toMatchObject({ choice: 'calm' })
     await expect(d.write([{ role: 'user', content: 'x' }])).resolves.toEqual({ text: 'Pro costs 30 euros.', costUsd: 0.001 })
+    await expect(d.companyName()).resolves.toBe('K GmbH')
     await expect(d.embed(['x'])).resolves.toEqual([[1]])
     await expect(d.embed(['x'], 'ada')).resolves.toEqual([[1]])
     await expect(d.aiReadiness()).resolves.toMatchObject({ ready: true })

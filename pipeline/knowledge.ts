@@ -85,10 +85,19 @@ export async function refreshKnowledge(d: PipelineDeps, sources: KnowledgeSource
 
 export type Passage = { ref: string; text: string; source: MessageSource }
 
-/** The passages nearest the visitor's message, each with the source it came from. */
-export async function searchKnowledge(d: Pick<PipelineDeps, 'pipeline' | 'embed'>, query: string): Promise<Passage[]> {
-  const [vector] = await d.embed([query])
-  if (!vector) throw new Error('support: the embedding service answered no vector for the visitor’s message')
-  const hits: ScoredChunk[] = await d.pipeline.nearest(vector, SEARCH_LIMIT)
-  return hits.map((h, i) => ({ ref: `P${i + 1}`, text: h.text, source: { kind: h.kind, ref: h.ref, title: h.title, url: h.url } }))
+/** The passages nearest any of the queries (the visitor's own words and the query written from the conversation), best first, each with its source. */
+export async function searchKnowledge(d: Pick<PipelineDeps, 'pipeline' | 'embed'>, queries: readonly string[]): Promise<Passage[]> {
+  const vectors = await d.embed([...queries])
+  if (vectors.length !== queries.length) throw new Error(`support: the embedding service answered ${vectors.length} vectors for ${queries.length} queries`)
+  const best = new Map<string, ScoredChunk>()
+  for (const v of vectors)
+    for (const h of await d.pipeline.nearest(v, SEARCH_LIMIT)) {
+      const key = `${h.kind}:${h.ref}:${h.seq}`
+      const known = best.get(key)
+      if (!known || h.distance < known.distance) best.set(key, h)
+    }
+  return [...best.values()]
+    .sort((x, y) => x.distance - y.distance)
+    .slice(0, SEARCH_LIMIT)
+    .map((h, i) => ({ ref: `P${i + 1}`, text: h.text, source: { kind: h.kind, ref: h.ref, title: h.title, url: h.url } }))
 }
