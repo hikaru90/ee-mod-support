@@ -10,7 +10,7 @@ import {
   type MessageIntent,
   type YesNo,
 } from '../decision-kinds'
-import { askNeedsPerson, shouldEscalate, type Escalation } from '../escalation'
+import { askNeedsPerson, reachesPerson, shouldEscalate, type Escalation } from '../escalation'
 import { isLlmNotConfigured, type ModuleDecisionResult } from 'eigen-sdk/official'
 import { ABUSE_BLOCK_HOURS, SUPPORT_PAGE, type Conversation, type Message, type MessageSource, type Mood } from '../types'
 import { serverMessages } from '../server-messages'
@@ -100,7 +100,7 @@ export async function runVisitorMessage(d: PipelineDeps, input: VisitorMessageIn
 
   await d.publish(conv.id, { type: 'typing', on: true })
   try {
-    await answer(d, conv, msg, base, input.talkToPerson, once)
+    await answer(d, conv, msg, base, input.talkToPerson, left !== null && conv.email === left && conv0.email !== left, once)
   } finally {
     await d.publish(conv.id, { type: 'typing', on: false })
   }
@@ -182,7 +182,7 @@ const NEEDS_KNOWLEDGE: ReadonlySet<MessageIntent | null> = new Set<MessageIntent
 /** Nothing is asked yet, so there is nothing a person would need to take over. */
 const NOTHING_ASKED: ReadonlySet<MessageIntent | null> = new Set<MessageIntent | null>(['greeting', 'thanks'])
 
-async function answer(d: PipelineDeps, conv: Conversation, msg: Message, base: MessageInput, talkToPerson: boolean, once: Once): Promise<void> {
+async function answer(d: PipelineDeps, conv: Conversation, msg: Message, base: MessageInput, talkToPerson: boolean, leftEmail: boolean, once: Once): Promise<void> {
   const rules = await d.store.rules()
   const company = await d.companyName()
   // Over the cost cap the bot stops answering: nothing is searched, the LLM only says so.
@@ -227,7 +227,10 @@ async function answer(d: PipelineDeps, conv: Conversation, msg: Message, base: M
   const rule: Escalation = spam ? { escalate: false, reason: 'not_needed' } : shouldEscalate({ tier: conv.tier, talkToPerson, intent: u.intent, needsPerson })
   // The button runs the last message again, which has its reply already: what happens now is a step of its own.
   const run = talkToPerson ? 'person' : 'reply'
-  const unanswered = !capped && !known && NEEDS_KNOWLEDGE.has(u.intent)
+  // An address left in the chat is saved, on a re-run too (the conversation has it by then).
+  const emailNoted = await once('email_noted', async () => leftEmail)
+  const noPerson = u.intent === 'wants_person' && !reachesPerson(conv.tier)
+  const unanswered = !capped && !known && !emailNoted && NEEDS_KNOWLEDGE.has(u.intent)
 
   const happened = await once<Happened[]>(`${run}:happened`, async () => {
     if (rule.escalate) {
@@ -236,10 +239,13 @@ async function answer(d: PipelineDeps, conv: Conversation, msg: Message, base: M
       return talkToPerson ? [{ what: 'pressed_person' }, told] : [told]
     }
     if (closing) return [{ what: 'closing' }]
-    if (capped) return [{ what: 'cost_cap' }]
-    // Once per chat: on sales interest, and when we could not answer (owner 2026-12-23).
-    if (!conv.email && !conv.emailAskedAt && (unanswered || u.intent === 'sales_interest')) return [{ what: 'ask_email' }]
-    return []
+    const out: Happened[] = []
+    if (emailNoted) out.push({ what: 'email_noted' })
+    if (noPerson) out.push({ what: 'no_person' })
+    if (capped) return [...out, { what: 'cost_cap' }]
+    // Once per chat: on sales interest, a wish for a person we cannot send, and when we could not answer (owner 2026-12-23).
+    if (!conv.email && !conv.emailAskedAt && (unanswered || noPerson || u.intent === 'sales_interest')) out.push({ what: 'ask_email' })
+    return out
   })
 
   // 4. The LLM writes the one reply, 5. Clef checks it.

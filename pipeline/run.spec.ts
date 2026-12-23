@@ -317,6 +317,26 @@ describe('one visitor message', () => {
     expect(replies()[0]).not.toContain('A form for the visitor’s email')
   })
 
+  it.each(['visitor', 'user'] as const)('a free %s asks for a person: told nobody can join, the email form is offered, nobody is called', async (tier) => {
+    answers = { ...SAFE, 'support.message_intent': 'wants_person', 'support.answerable': 'no' }
+    const { c, m } = await chat({ tier }, 'can i talk to a human')
+    await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
+    expect(replies()[0]).toContain('nobody from the team can join this chat')
+    expect(replies()[0]).toContain('A form for the visitor’s email address')
+    expect(replies()[0]).not.toContain('press the button')
+    expect(published.map((p) => p.e.type)).toContain('ask_email')
+    expect(pushed).toEqual([])
+  })
+
+  it('an address left in the chat: the writer knows it is saved; no gap, no second ask', async () => {
+    answers = { ...SAFE, 'support.message_intent': 'question', 'support.answerable': 'no' }
+    const { c, m } = await chat({}, 'kim@example.org')
+    await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
+    expect(replies()[0]).toContain('left their email address and it is saved')
+    expect(replies()[0]).not.toContain('A form for the visitor’s email address')
+    expect(await store.gaps({ open: true })).toEqual([])
+  })
+
   it('an email the bot never asked for is kept for replies, but no consent and no contact', async () => {
     answers = { ...SAFE, 'support.message_intent': 'question' }
     const { c, m } = await chat({}, 'Reach me at kim@example.org')

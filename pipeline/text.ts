@@ -1,4 +1,5 @@
 import { MESSAGE_INTENT, type MessageIntent } from '../decision-kinds'
+import { reachesPerson } from '../escalation'
 import type { Tier } from '../types'
 import type { Passage } from './knowledge'
 
@@ -44,6 +45,8 @@ export type Happened =
   | { what: 'by_email'; when: string | null }
   | { what: 'ask_email_for_person' }
   | { what: 'ask_email' }
+  | { what: 'email_noted' }
+  | { what: 'no_person' }
   | { what: 'closing' }
   | { what: 'cost_cap' }
 
@@ -59,6 +62,10 @@ export function happenedText(h: Happened): string {
       return 'Nobody from the team is available right now. A form for the visitor’s email address appears under your reply; with it, a person replies by email. Tell the visitor and ask for the address.'
     case 'ask_email':
       return 'A form for the visitor’s email address appears under your reply. After your answer, offer in one short sentence that the team can get back to them if they leave it.'
+    case 'email_noted':
+      return 'The visitor just left their email address and it is saved; the team can write to them there. Confirm it briefly.'
+    case 'no_person':
+      return 'The visitor asks for a person, but nobody from the team can join this chat. Say so kindly, and that you are an AI assistant who can help here.'
     case 'closing':
       return 'The chat was used for spam or abuse again and closes after your reply. Say so in one neutral sentence and answer nothing else.'
     case 'cost_cap':
@@ -93,6 +100,8 @@ export function replyFacts(i: Pick<ReplyInput, 'company' | 'tier' | 'docsUrl' | 
   return [
     `You are the AI assistant in the support chat of ${i.company}. You answer questions about ${i.company}, its product and its service.`,
     i.tier === 'visitor' ? `The visitor writes from ${i.company}’s website and may not know the product yet.` : `The visitor is a customer who already uses ${i.company} and writes from inside the app.`,
+    'You can only write in this chat: you cannot look into or change an account, fix anything, pass anything on or bring in a person yourself. Never say you did or will; only what is listed here happens.',
+    ...(reachesPerson(i.tier) ? ['This visitor can press the button “Talk to a person” in this chat whenever they want one.'] : []),
     ...(i.docsUrl ? [`The documentation is at ${i.docsUrl}.`] : []),
     ...i.happened.map(happenedText),
   ]
