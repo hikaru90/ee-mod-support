@@ -63,6 +63,10 @@
   }
   const preview = $derived(data.sites.find((s) => s.id === (previewSite ?? data.sites[0]?.id)) ?? null)
 
+  // These forms show what is saved. The default empties a form after saving, so a saved folder looked gone
+  // and the next Save would have cleared it.
+  const keepValues = () => ({ update }: { update: (o: { reset: boolean }) => Promise<void> }) => update({ reset: false })
+
   const failure = $derived(form && 'error' in form ? form : null)
   const saved = $derived(form && 'ok' in form ? form.action : null)
   const hasKnowledge = $derived(data.knowledge.websitePages || data.knowledge.driveFolderId !== null || data.knowledge.wikiPages.length > 0)
@@ -135,7 +139,7 @@
             {/if}
           {/if}
           {#if data.admin}
-            <form method="post" action="?/siteUpdate" use:enhance class="space-y-2">
+            <form method="post" action="?/siteUpdate" use:enhance={keepValues} class="space-y-2">
               <input type="hidden" name="siteId" value={s.id} />
               <div class="space-y-1"><Label for={`name-${s.id}`}>{m.support_site_name()}</Label><Input id={`name-${s.id}`} name="name" value={s.name} /></div>
               {#if s.kind === 'instances'}
@@ -154,7 +158,7 @@
               <Button type="submit">{m.support_save()}</Button>
             </form>
 
-            <form method="post" action="?/style" use:enhance class="grid gap-3 border-t border-border pt-3 sm:grid-cols-2" onfocusin={() => (previewSite = s.id)}>
+            <form method="post" action="?/style" use:enhance={keepValues} class="grid gap-3 border-t border-border pt-3 sm:grid-cols-2" onfocusin={() => (previewSite = s.id)}>
               <Heading level={3} class="sm:col-span-2">{m.support_style_title()}</Heading>
               <input type="hidden" name="siteId" value={s.id} />
               <div class="space-y-1">
@@ -238,7 +242,7 @@
       </p>
 
       {#if data.admin}
-        <form method="post" action="?/duty" use:enhance class="space-y-3">
+        <form method="post" action="?/duty" use:enhance={keepValues} class="space-y-3">
           <div class="space-y-1">
             <Label for="defaultPersonId">{m.support_duty_default()}</Label>
             <NativeSelect id="defaultPersonId" name="defaultPersonId" containerClass="w-full">
@@ -309,7 +313,7 @@
     <section class="space-y-4 rounded-2xl border border-border bg-card p-5" data-testid="support-rules">
       <Heading level={2}>{m.support_rules_title()}</Heading>
       <p class="text-sm text-muted-foreground">{m.support_rules_tiers_note()}</p>
-      <form method="post" action="?/rules" use:enhance class="grid gap-3 sm:grid-cols-2">
+      <form method="post" action="?/rules" use:enhance={keepValues} class="grid gap-3 sm:grid-cols-2">
         <div class="space-y-1 sm:col-span-2">
           <Label for="areas">{m.support_rules_areas()}</Label>
           <Textarea id="areas" name="areas" rows={4} value={data.rules.areas.join('\n')} disabled={!data.admin} />
@@ -361,7 +365,7 @@
     <section class="space-y-4 rounded-2xl border border-border bg-card p-5" id="support-knowledge" data-testid="support-knowledge">
       <Heading level={2}>{m.support_knowledge_title()}</Heading>
       <p class="text-sm text-muted-foreground">{m.support_knowledge_intro()}</p>
-      <form method="post" action="?/knowledge" use:enhance class="space-y-3">
+      <form method="post" action="?/knowledge" use:enhance={keepValues} class="space-y-3">
         <div class="flex items-center gap-2">
           <Checkbox id="websitePages" name="websitePages" checked={data.knowledge.websitePages} disabled={!data.admin} />
           <Label for="websitePages">{m.support_knowledge_website()}</Label>
