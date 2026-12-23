@@ -88,8 +88,6 @@ const siteInfo = z
 const driveList = z.object({ items: z.array(z.object({ type: z.enum(['file', 'folder']), id: z.string(), name: z.string(), mime: z.string().optional() }).passthrough()) }).passthrough()
 const driveRead = z.object({ file: z.object({ id: z.string(), name: z.string() }).passthrough(), content: z.string() }).passthrough()
 const wikiRead = z.object({ pages: z.array(z.object({ slug: z.string(), title: z.string(), body: z.string() }).passthrough()) })
-// As ee-mod-calendar's calendar.booking_pages returns them (booking.ts BookingPageDto): `active`, and `path` (/book/<slug>).
-const bookingPages = z.object({ pages: z.array(z.object({ id: z.string(), title: z.string(), path: z.string().min(1), active: z.boolean() }).passthrough()) })
 // As the Email module's email.sender_list returns them (core src/lib/core-modules/email/platform/tools.ts).
 const senderList = z.array(z.object({ address: z.string(), displayName: z.string().nullable(), isDefault: z.boolean() }).passthrough())
 // As Brand's brand.visual_set_list returns them (BrandVisualSet: status draft|active|retired, cssVars by role).
@@ -101,20 +99,6 @@ async function publicSite(ctx: OfficialModuleContext): Promise<z.infer<typeof si
   if (new URL(info.url).origin === new URL(await hubServices(ctx).origin()).origin)
     throw new Error('support: the website has no public domain of its own (website.site_info links to this console), so its pages are not cited to visitors until it has one')
   return info
-}
-
-/** A Calendar booking page of the company owner, as the rules' picker lists it. */
-export type BookingPageOption = { id: string; title: string; active: boolean; url: string }
-
-/**
- * The company owner's booking pages (calendar.booking_pages as the owner): the pipeline hands out the
- * rules' page as the owner, so only the owner's pages can be chosen.
- */
-export async function ownerBookingPages(): Promise<BookingPageOption[]> {
-  const ctx = boundSupportContext()
-  const { pages } = await run(ctx, 'calendar.booking_pages', {}, bookingPages)
-  const o = await hubServices(ctx).origin()
-  return pages.map((p) => ({ id: p.id, title: p.title, active: p.active, url: `${o}${p.path}` }))
 }
 
 /** A registry call carried by Support for the person who called its tool (provenance via: 'module', never more rights). */
@@ -251,13 +235,6 @@ export async function pipelineDeps(): Promise<PipelineDeps> {
           await asCompany(ctx),
         ),
       )
-    },
-    bookingLink: async (bookingPageId) => {
-      const { pages } = await run(ctx, 'calendar.booking_pages', {}, bookingPages)
-      const page = pages.find((p) => p.id === bookingPageId)
-      if (!page) throw new Error(`support: the booking page ${bookingPageId} (rules) is gone`)
-      if (!page.active) throw new Error(`support: the booking page ${bookingPageId} (rules) is switched off`)
-      return `${await origin()}${page.path}`
     },
     readSources: {
       website: async () => {

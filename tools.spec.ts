@@ -55,10 +55,6 @@ beforeEach(() => {
       filed.push({ by: ctx.principal.id, input })
       return { id: 'desk-1' }
     },
-    bookingPages: async () => [
-      { id: 'bp-owner', title: 'Intro call', active: true, url: 'https://os.k.de/book/intro' },
-      { id: 'bp-off', title: 'Old call', active: false, url: 'https://os.k.de/book/old' },
-    ],
     driveFolders: async (ctx, folderId) => {
       browsed.push({ by: ctx.principal.id, folderId })
       return { folder: null, path: [], folders: [{ id: 'f1', name: 'Customer answers' }] }
@@ -369,14 +365,15 @@ describe('reply by email (plan §3.3)', () => {
   })
 })
 
-describe('rules: the booking page and the reply sender are picked from what exists', () => {
-  it('the booking page must be one of the owner’s and switched on; the sender one of the Email module’s', async () => {
-    expect(await run('support.booking_pages', ADA, {})).toEqual({ pages: expect.arrayContaining([expect.objectContaining({ id: 'bp-owner' })]) })
+describe('rules: the reply sender is picked from what exists; booking pages are no part of Support', () => {
+  it('the sender must be one of the Email module’s; a booking page is refused', async () => {
+    await refused(run('support.booking_pages', ADA, {}), 'data_not_found', /separate from Support/)
     expect(await run('support.reply_senders', ADA, {})).toEqual({ senders: [{ address: 'help@k.de', displayName: 'K Support', isDefault: false }] })
-    await refused(run('support.rules_set', ADA, { bookingPageId: 'bp-someone-else' }), 'invalid_input', /owner/)
-    await refused(run('support.rules_set', ADA, { bookingPageId: 'bp-off' }), 'invalid_input', /switched off/)
+    await refused(run('support.rules_set', ADA, { bookingPageId: 'bp' }), 'invalid_input', /separate from Support/)
+    expect(await run('support.rules_set', ADA, { bookingPageId: null })).toMatchObject({ bookingPageId: null })
+    expect(await run('support.rules_get', ADA, {})).not.toHaveProperty('bookingPageId')
     await refused(run('support.rules_set', ADA, { replyFrom: 'other@k.de' }), 'invalid_input', /senders/)
-    expect(await run('support.rules_set', ADA, { bookingPageId: 'bp-owner', replyFrom: 'help@k.de' })).toMatchObject({ bookingPageId: 'bp-owner', replyFrom: 'help@k.de' })
+    expect(await run('support.rules_set', ADA, { replyFrom: 'help@k.de' })).toMatchObject({ replyFrom: 'help@k.de' })
   })
 })
 

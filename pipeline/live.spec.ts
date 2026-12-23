@@ -31,7 +31,7 @@ beforeEach(() => {
     },
     registry: async () => {
       inScope('owner')
-      return { pages: [{ id: 'bp', title: 'Call', path: '/book/call', active: true }] }
+      return {}
     },
     llm: {
       chat: (async () => {
@@ -61,7 +61,6 @@ describe('the pipeline’s calls into the core, outside any request', () => {
     await expect(d.embed(['x'], 'ada')).resolves.toEqual([[1]])
     await expect(d.aiReadiness()).resolves.toMatchObject({ ready: true })
     await expect(d.push('ada', { title: 't', body: 'b' } as never)).resolves.toBeUndefined()
-    await expect(d.bookingLink('bp')).resolves.toMatch(/\/book\/call$/)
     await expect(d.createContact({ name: 'V', email: 'v@x.de', why: 'asked' })).resolves.toBeUndefined()
   })
 })

@@ -182,7 +182,7 @@ export function describeSupportStore(name: string, fresh: () => Promise<SupportS
       await expect(s.markMessageFailed(bot.id, 'x', AT)).rejects.toThrow(/visitor message/)
     })
 
-    it('messages with the same time keep the order they were added in (one pipeline run: booking link, then the email ask)', async () => {
+    it('messages with the same time keep the order they were added in (one pipeline run: the answer, then the email ask)', async () => {
       const s = await fresh()
       await s.addSite(site('s'))
       const c = await s.addConversation(conversation('s'))
@@ -234,7 +234,7 @@ export function describeSupportStore(name: string, fresh: () => Promise<SupportS
       const s = await fresh()
       expect(await s.rules()).toEqual(DEFAULT_RULES)
       expect(await s.knowledgeSources()).toEqual(DEFAULT_KNOWLEDGE)
-      const rules = { areas: ['billing', 'setup'], costCapCents: 20, retentionMonths: 6, bookingPageId: 'bp-1', docsUrl: 'https://k.de/docs', pickupMinutes: 3, replyFrom: 'help@k.de' }
+      const rules = { areas: ['billing', 'setup'], costCapCents: 20, retentionMonths: 6, docsUrl: 'https://k.de/docs', pickupMinutes: 3, replyFrom: 'help@k.de' }
       expect(await s.setRules(rules)).toEqual(rules)
       await s.setDuty('owner', [])
       expect(await s.rules()).toEqual(rules)

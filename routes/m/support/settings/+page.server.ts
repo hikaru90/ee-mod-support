@@ -7,7 +7,6 @@ import {
   listingFailed,
   member,
   run,
-  type BookingPageView,
   type DriveFoldersView,
   type DutyView,
   type KnowledgeView,
@@ -44,20 +43,15 @@ export const load = (async ({ locals, request, url }) => {
     run<{ sites: SiteView[] }>(ctx, 'support.sites_list', {}),
     run<KnowledgeView>(ctx, 'support.knowledge_sources_get', {}),
   ])
-  // The pickers' choices (admin tools): the owner's booking pages, the Email module's senders.
-  const [bookingPages, senders] = admin
-    ? await Promise.all([
-        choices<{ pages: BookingPageView[] }>(ctx, serverMessages.t('page_listing_booking', locale), 'support.booking_pages'),
-        choices<{ senders: SenderView[] }>(ctx, serverMessages.t('page_listing_senders', locale), 'support.reply_senders'),
-      ])
-    : [null, null]
+  // The reply-from picker's choices (an admin tool): the Email module's senders.
+  const senders = admin ? await choices<{ senders: SenderView[] }>(ctx, serverMessages.t('page_listing_senders', locale), 'support.reply_senders') : null
   // The chosen knowledge folder, by name; one this admin can't open (or Drive off) is said at the picker.
   const folder =
     admin && knowledge.driveFolderId
       ? await choices<DriveFoldersView>(ctx, serverMessages.t('page_listing_folders', locale), 'support.drive_folders', { folderId: knowledge.driveFolderId })
       : null
   // ?add: the desk's "Add a support chat" opens the dialog.
-  return { add: url.searchParams.has('add'), admin, me: ctx.principal.id, readiness, duty, who, rules, sites: sites.sites, knowledge, folder, bookingPages, senders }
+  return { add: url.searchParams.has('add'), admin, me: ctx.principal.id, readiness, duty, who, rules, sites: sites.sites, knowledge, folder, senders }
 }) satisfies PageServerLoad
 
 const int = (form: FormData, name: string): number => {
@@ -108,7 +102,6 @@ export const actions = {
       areas: lines(form, 'areas'),
       costCapCents: int(form, 'costCapCents'),
       retentionMonths: int(form, 'retentionMonths'),
-      bookingPageId: orNull(field(form, 'bookingPageId')),
       docsUrl: orNull(field(form, 'docsUrl')),
       pickupMinutes: int(form, 'pickupMinutes'),
       replyFrom: orNull(field(form, 'replyFrom')),

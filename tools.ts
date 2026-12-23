@@ -53,8 +53,6 @@ export type SupportDeps = {
   feed: Feed
   /** Saves a person's answer into the module's desk answers (embedded, searched by the pipeline, plan §3.3). */
   fileDeskAnswer: (ctx: ToolContext, input: { question: string; answer: string; gapId: string | null }) => Promise<{ id: string }>
-  /** The company owner's Calendar booking pages (the pipeline hands the rules' page out as the owner). */
-  bookingPages: () => Promise<Array<{ id: string; title: string; active: boolean; url: string }>>
   /** One level of Drive's folders (null = the top, with the folders shared with them), as the person asking. */
   driveFolders: (ctx: ToolContext, folderId: string | null) => Promise<DriveFolders>
   /** Whether the company owner can open a Drive folder: the pipeline reads the knowledge folder as the owner. */
@@ -347,13 +345,16 @@ const rulesSchema = z
     areas: z.array(z.string().trim().min(1).max(60)).max(30).describe('The company’s support areas (Clef picks one per message; at least two, or none to skip the area).'),
     costCapCents: z.number().int().min(0).max(100_000).describe('AI cost cap per conversation, in cents.'),
     retentionMonths: z.number().int().min(1).max(120),
-    bookingPageId: z.string().min(1).nullable().describe('The Calendar booking page the bot hands out: one of the company owner’s (support.booking_pages); null for none.'),
     docsUrl: z.string().url().startsWith('https://').nullable(),
     pickupMinutes: z.number().int().min(1).max(240).describe('Minutes the person on duty has before the default person is told.'),
     replyFrom: z.email().nullable().describe('The support mailbox email replies go out from: one of the Email module’s senders (support.reply_senders); null for none.'),
   })
   .strict()
-const rulesSetInput = rulesSchema.partial().strict()
+// Booking pages are no part of Support (owner 2026-12-23). The contract's field stays until the core's
+// deprecation window ends: always null in the answer, and any value but null is refused.
+const bookingPageGone = z.string().min(1).nullable().describe('Deprecated: booking pages are separate from Support; always null, and any other value is refused.')
+const rulesSetInput = rulesSchema.extend({ bookingPageId: bookingPageGone }).partial().strict()
+const rulesSetOutput = rulesSchema.extend({ bookingPageId: bookingPageGone })
 
 // ── Tools ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -705,6 +706,18 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       },
     },
     {
+      name: 'support.booking_pages',
+      module: SUPPORT_MODULE_ID,
+      summary: 'Deprecated: booking pages are separate from Support, so this always refuses. They are in Calendar (calendar.booking_pages).',
+      auditClass: 'read',
+      permission: ADMIN,
+      inputSchema: none,
+      handler: async (ctx, input) => {
+        none.parse(input)
+        throw await refusal(ctx, 'data_not_found', 'srv_booking_gone')
+      },
+    },
+    {
       name: 'support.site_secret_rotate',
       module: SUPPORT_MODULE_ID,
       summary:
@@ -817,7 +830,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       name: 'support.rules_get',
       module: SUPPORT_MODULE_ID,
       summary:
-        'Support rules: the support areas, AI cost cap per conversation (cents), retention (months), the booking page the bot hands out, the docs link, the pickup time before the default person is told, the sender email replies go out from, and which tiers can reach a person (pro only, for now).',
+        'Support rules: the support areas, AI cost cap per conversation (cents), retention (months), the docs link, the pickup time before the default person is told, the sender email replies go out from, and which tiers can reach a person (pro only, for now).',
       auditClass: 'read',
       permission: MEMBERS,
       inputSchema: none,
@@ -831,27 +844,23 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       name: 'support.rules_set',
       module: SUPPORT_MODULE_ID,
       summary:
-        'Change support rules (only the fields given): areas (at least two, or none), costCapCents, retentionMonths, bookingPageId (one of the company owner’s, support.booking_pages, or null), docsUrl (https or null), pickupMinutes, replyFrom (the sender email replies go out from, support.reply_senders, or null). Which tiers reach a person is not a setting yet: pro only.',
+        'Change support rules (only the fields given): areas (at least two, or none), costCapCents, retentionMonths, docsUrl (https or null), pickupMinutes, replyFrom (the sender email replies go out from, support.reply_senders, or null). Which tiers reach a person is not a setting yet: pro only.',
       auditClass: 'mutate',
       approvalRisk: 'internal',
       activity: () => 'Changed the support rules',
       permission: ADMIN,
       inputSchema: rulesSetInput,
-      outputSchema: rulesSchema,
+      outputSchema: rulesSetOutput,
       handler: async (ctx, input) => {
-        const i = rulesSetInput.parse(input)
+        const { bookingPageId, ...i } = rulesSetInput.parse(input)
+        if (bookingPageId) throw await refusal(ctx, 'invalid_input', 'srv_booking_gone')
         const d = await deps()
         const next = rulesSchema.parse({ ...(await d.store.rules()), ...i })
         if (next.areas.length === 1) throw await refusal(ctx, 'invalid_input', 'srv_areas_two')
         if (new Set(next.areas).size !== next.areas.length) throw await refusal(ctx, 'invalid_input', 'srv_areas_repeat')
-        if (i.bookingPageId) {
-          const page = (await d.bookingPages()).find((p) => p.id === i.bookingPageId)
-          if (!page) throw await refusal(ctx, 'invalid_input', 'srv_booking_not_owner', { id: i.bookingPageId })
-          if (!page.active) throw await refusal(ctx, 'invalid_input', 'srv_booking_off', { title: page.title })
-        }
         if (i.replyFrom && !(await d.senders(ctx)).some((x) => x.address.toLowerCase() === i.replyFrom!.toLowerCase()))
           throw await refusal(ctx, 'invalid_input', 'srv_sender_unknown', { address: i.replyFrom })
-        return d.store.setRules(next)
+        return { ...(await d.store.setRules(next)), bookingPageId: null }
       },
     },
     {
@@ -882,19 +891,6 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
         await d.store.updateConversation(c.id, { lastMessageAt: at })
         await d.feed.publish(c.id, { type: 'message', id: m.id, author: 'person', authorName: (await namesOf(d, [me]))[me] ?? null, text: m.text, sources: [], at: at.toISOString() })
         return { message: messageWire(m), sentTo: c.email, from }
-      },
-    },
-    {
-      name: 'support.booking_pages',
-      module: SUPPORT_MODULE_ID,
-      summary:
-        'The booking pages the support bot may hand out: exactly the company owner’s Calendar booking pages (the bot hands its link out as the owner), with title, whether it is on, and its public link.',
-      auditClass: 'read',
-      permission: ADMIN,
-      inputSchema: none,
-      handler: async (ctx, input) => {
-        none.parse(input)
-        return { pages: await (await deps()).bookingPages() }
       },
     },
     {

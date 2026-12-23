@@ -24,7 +24,6 @@ type Notice = {
   waiting: () => string
   byEmail: (when: string | null) => string
   askEmailForPerson: () => string
-  bookingOffer: (link: string) => string
   askEmail: () => string
   abuse: () => string
 }
@@ -35,7 +34,6 @@ const en: Notice = {
   waiting: () => 'I’ve asked a person from our team to take over. They’ll join this chat shortly.',
   byEmail: (when) => (when ? `Nobody from our team is available right now. A person replies by email by ${when}.` : 'Nobody from our team is available right now. A person replies by email as soon as someone is back.'),
   askEmailForPerson: () => 'Nobody from our team is available right now. Please leave your email address here, and a person replies by email.',
-  bookingOffer: (link) => `You can book a call with us here: ${link}`,
   askEmail: () => 'If you leave your email address here, we can get back to you.',
   abuse: () => 'This chat is for questions about our product and service. I’m closing it now.',
 }
@@ -46,7 +44,6 @@ const de: Notice = {
   waiting: () => 'Ich habe eine Person aus unserem Team gebeten zu übernehmen. Sie kommt gleich in diesen Chat.',
   byEmail: (when) => (when ? `Gerade ist niemand aus unserem Team da. Eine Person antwortet dir bis ${when} per E-Mail.` : 'Gerade ist niemand aus unserem Team da. Eine Person antwortet dir per E-Mail, sobald jemand zurück ist.'),
   askEmailForPerson: () => 'Gerade ist niemand aus unserem Team da. Hinterlass hier bitte deine E-Mail-Adresse, dann antwortet dir eine Person per E-Mail.',
-  bookingOffer: (link) => `Hier kannst du einen Termin mit uns buchen: ${link}`,
   askEmail: () => 'Wenn du hier deine E-Mail-Adresse hinterlässt, melden wir uns bei dir.',
   abuse: () => 'Dieser Chat ist für Fragen zu unserem Produkt und Service. Ich schließe ihn jetzt.',
 }

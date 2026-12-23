@@ -12,7 +12,7 @@ import { supportFeed } from './feed'
 import { knowledgeDue } from './pipeline/chores'
 import { fileDeskAnswer } from './pipeline/desk-answers'
 import { PgPipelineStore } from './pipeline/store'
-import { brandColors, driveFolders, emailSenders, ownerOpensFolder, ownerBookingPages, pipelineDeps, sendMailAs } from './pipeline/live'
+import { brandColors, driveFolders, emailSenders, ownerOpensFolder, pipelineDeps, sendMailAs } from './pipeline/live'
 
 /**
  * The running module's wiring: official.ts binds the module context on every load (tools and
@@ -24,7 +24,7 @@ import { brandColors, driveFolders, emailSenders, ownerOpensFolder, ownerBooking
  *  - events: `ctx.events.emit` (types declared in published/shell.ts);
  *  - people: the company's members (names, and duty must name members);
  *  - desk answers: the module's own knowledge (pipeline/desk-answers.ts), embedded as the person filing;
- *  - other modules (pipeline/live.ts): the owner's booking pages (Calendar), the Email module's senders
+ *  - other modules (pipeline/live.ts): the Email module's senders
  *    and email.send_mail (as the person replying), the active Brand visual set's colours.
  */
 
@@ -60,7 +60,6 @@ export async function supportDeps(): Promise<SupportDeps> {
     fileDeskAnswer: async (call, input) => fileDeskAnswer(await pipelineDeps(), { ...input, filedBy: call.principal.id }),
     knowledgeChanged: () => knowledgeDue(new PgPipelineStore(ctx.data.db())),
     installOrigin: () => hubServices(ctx).origin(),
-    bookingPages: ownerBookingPages,
     driveFolders,
     ownerOpensFolder,
     senders: emailSenders,

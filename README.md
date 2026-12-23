@@ -75,9 +75,7 @@ knowledge index refresh, on the module's tick.
 - Every Clef kind is `enforced` (no current judge to shadow). `support.message_area` is an offered kind
   (`DecisionKindSpecOffered`): the company's `rules.areas` go with each call. A `pending` / `observed`
   answer is "couldn't decide": the honest reply and a gap (pro chats keep "Talk to a person").
-- Shapes checked against ee-mod-website / ee-mod-calendar: `website.get_page` → `body`;
-  `calendar.booking_pages` → `path` and `active` (not `enabled`). The booking page in the rules must be
-  the company owner's (the pipeline calls Calendar as the owner).
+- Shapes checked against ee-mod-website: `website.get_page` → `body`.
 - The core's copies (`modules/locked-decision-kinds/support.ts`, `contracts/sdk/official/published/support/shell.ts`)
   must stay byte-equal in substance to `decision-kinds.ts` and `published/shell.ts`.
 
@@ -110,9 +108,10 @@ knowledge index refresh, on the module's tick.
 - **Resume shows the state:** the session answer carries `personName` (with_person), `emailAsked` and
   `consented`; after a reload the page shows "<name> joined" or "We've asked a person to join." as it does
   live, and the email form with the consent line when the ask is still open.
-- **Booking page picker:** settings lists exactly the company owner's booking pages
-  (`support.booking_pages`, Calendar as the owner) and says why; `support.rules_set` refuses any other or
-  a switched-off one.
+- **No booking pages** (owner 2026-12-23: they are separate, never part of Support): the rule and the
+  link the bot handed out are gone; `support.booking_pages` and `rules_set`'s `bookingPageId` only refuse until
+  the core's deprecation window ends; `rules.booking_page_id` is unused and goes with a
+  contract migration later. Someone interested in buying is asked for their email.
 - **Knowledge folder picker:** settings browses Drive as the admin looking (`support.drive_folders`);
   `support.knowledge_sources_set` refuses a folder the company owner can't open, because the pipeline reads
   it as the owner. Only the folder's own files are read.

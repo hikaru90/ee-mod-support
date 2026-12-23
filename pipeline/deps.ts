@@ -34,8 +34,6 @@ export type PipelineDeps = {
   isAway: (personId: string) => Promise<boolean>
   /** Contacts' contacts.create, as the company (owner principal, via module). */
   createContact: (input: { name: string; email: string; why: string }) => Promise<void>
-  /** The public link of a Calendar booking page by id; throws when the page is gone or off. */
-  bookingLink: (bookingPageId: string) => Promise<string>
   /** The allowlisted sources' current text (Website's public pages, one Drive folder, named wiki pages). */
   readSources: {
     website: () => Promise<SourceDoc[]>

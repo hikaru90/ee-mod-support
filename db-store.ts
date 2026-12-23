@@ -327,16 +327,16 @@ export class PgSupportStore implements SupportStore {
   async #ensureRules(tx: postgres.TransactionSql | postgres.Sql): Promise<void> {
     const d = DEFAULT_RULES
     await tx`
-      INSERT INTO rules (id, default_person_id, areas, cost_cap_cents, retention_months, booking_page_id, docs_url, pickup_minutes, reply_from)
-      VALUES (true, NULL, ${d.areas}::text[], ${d.costCapCents}, ${d.retentionMonths}, ${d.bookingPageId}, ${d.docsUrl}, ${d.pickupMinutes}, ${d.replyFrom})
+      INSERT INTO rules (id, default_person_id, areas, cost_cap_cents, retention_months, docs_url, pickup_minutes, reply_from)
+      VALUES (true, NULL, ${d.areas}::text[], ${d.costCapCents}, ${d.retentionMonths}, ${d.docsUrl}, ${d.pickupMinutes}, ${d.replyFrom})
       ON CONFLICT (id) DO NOTHING`
   }
 
   async rules(): Promise<Rules> {
-    const [r] = await this.sql<{ areas: string[]; cost_cap_cents: number; retention_months: number; booking_page_id: string | null; docs_url: string | null; pickup_minutes: number; reply_from: string | null }[]>`
-      SELECT areas, cost_cap_cents, retention_months, booking_page_id, docs_url, pickup_minutes, reply_from FROM rules`
+    const [r] = await this.sql<{ areas: string[]; cost_cap_cents: number; retention_months: number; docs_url: string | null; pickup_minutes: number; reply_from: string | null }[]>`
+      SELECT areas, cost_cap_cents, retention_months, docs_url, pickup_minutes, reply_from FROM rules`
     if (!r) return structuredClone(DEFAULT_RULES)
-    return { areas: r.areas, costCapCents: r.cost_cap_cents, retentionMonths: r.retention_months, bookingPageId: r.booking_page_id, docsUrl: r.docs_url, pickupMinutes: r.pickup_minutes, replyFrom: r.reply_from }
+    return { areas: r.areas, costCapCents: r.cost_cap_cents, retentionMonths: r.retention_months, docsUrl: r.docs_url, pickupMinutes: r.pickup_minutes, replyFrom: r.reply_from }
   }
 
   async setRules(x: Rules): Promise<Rules> {
@@ -344,7 +344,7 @@ export class PgSupportStore implements SupportStore {
       await this.#ensureRules(tx)
       await tx`
         UPDATE rules SET areas = ${x.areas}::text[], cost_cap_cents = ${x.costCapCents}, retention_months = ${x.retentionMonths},
-          booking_page_id = ${x.bookingPageId}, docs_url = ${x.docsUrl}, pickup_minutes = ${x.pickupMinutes}, reply_from = ${x.replyFrom}`
+          docs_url = ${x.docsUrl}, pickup_minutes = ${x.pickupMinutes}, reply_from = ${x.replyFrom}`
     })
     return this.rules()
   }

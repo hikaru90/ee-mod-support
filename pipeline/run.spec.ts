@@ -81,7 +81,6 @@ beforeEach(async () => {
     },
     isAway: async (id) => away.has(id),
     createContact: async (c) => void contacts.push({ name: c.name, email: c.email }),
-    bookingLink: async (id) => `https://k.de/book/${id}`,
     readSources: {
       website: async () => [{ ref: 'pricing', title: 'Pricing', url: 'https://k.de/pricing', text: 'Pro costs €30 per seat and month. The plan includes SSO.' }],
       drive: async () => [],
@@ -93,7 +92,7 @@ beforeEach(async () => {
     notifyAdmins: async (n) => void notices.push(n('en')),
   }
   await store.addSite(site('s1'))
-  await store.setRules({ ...(await store.rules()), areas: ['billing', 'product'], docsUrl: 'https://k.de/docs', bookingPageId: 'bp1' })
+  await store.setRules({ ...(await store.rules()), areas: ['billing', 'product'], docsUrl: 'https://k.de/docs' })
   await refreshKnowledge(d, await store.knowledgeSources())
 })
 
@@ -209,11 +208,11 @@ describe('one visitor message', () => {
     expect(await botTexts(c)).toEqual(['Lo siento…'])
   })
 
-  it('sales interest: the booking link and an ask for an email (with the consent line); an email left after it is consent and makes a contact', async () => {
+  it('sales interest: an ask for an email (with the consent line); an email left after it is consent and makes a contact', async () => {
     answers = { 'support.message_intent': 'sales_interest' }
     const { c, m } = await chat({}, 'Can I get a demo?')
     await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
-    expect(await botTexts(c)).toEqual(['You can book a call with us here: https://k.de/book/bp1', 'If you leave your email address here, we can get back to you.'])
+    expect(await botTexts(c)).toEqual(['If you leave your email address here, we can get back to you.'])
     expect(contacts).toEqual([])
     expect(await store.conversation(c.id)).toMatchObject({ emailAskedAt: NOW, consentAt: null })
     expect(published.map((p) => p.e.type)).toContain('ask_email')
@@ -224,6 +223,14 @@ describe('one visitor message', () => {
     expect(contacts).toEqual([{ name: 'kim@example.org', email: 'kim@example.org' }])
     await runVisitorMessage(d, { conversationId: c.id, messageId: m2.id, talkToPerson: false })
     expect(contacts).toHaveLength(1)
+  })
+
+  it('sales interest with the email known and no answer: says so, never silent', async () => {
+    answers = { 'support.message_intent': 'sales_interest' }
+    const { c, m } = await chat({ email: 'kim@example.org' }, 'Can I get a demo?')
+    await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
+    expect(await botTexts(c)).toHaveLength(1)
+    expect((await botTexts(c))[0]).toContain('https://k.de/docs')
   })
 
   it('an email the bot never asked for is kept for replies, but no consent and no contact', async () => {

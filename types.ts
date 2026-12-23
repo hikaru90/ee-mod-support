@@ -34,6 +34,7 @@ export const SUPPORT_TOOL_NAMES = [
   'support.site_update',
   'support.site_secret_reveal',
   'support.site_secret_rotate',
+  'support.booking_pages',
   'support.style_get',
   'support.style_set',
   'support.knowledge_sources_get',
@@ -41,7 +42,6 @@ export const SUPPORT_TOOL_NAMES = [
   'support.rules_get',
   'support.rules_set',
   'support.reply_by_email',
-  'support.booking_pages',
   'support.drive_folders',
   'support.reply_senders',
   'support.ai_readiness',
@@ -189,8 +189,6 @@ export type Rules = {
   costCapCents: number
   /** Visitor chats are deleted after this many months. */
   retentionMonths: number
-  /** The Calendar booking page the bot hands out (its id), null for none. */
-  bookingPageId: string | null
   /** The docs link the bot gives with "I can't answer that", null for none. */
   docsUrl: string | null
   /** Minutes the person on duty has to take over before the default person is told. */
@@ -338,7 +336,6 @@ export const DEFAULT_RULES: Rules = {
   areas: [],
   costCapCents: 50,
   retentionMonths: 12,
-  bookingPageId: null,
   docsUrl: null,
   pickupMinutes: 5,
   replyFrom: null,

@@ -330,23 +330,6 @@
         <div class="space-y-1"><Label for="costCapCents">{m.support_rules_cost_cap()}</Label><Input id="costCapCents" name="costCapCents" type="number" min="0" value={data.rules.costCapCents} disabled={!data.admin} /></div>
         <div class="space-y-1"><Label for="retentionMonths">{m.support_rules_retention()}</Label><Input id="retentionMonths" name="retentionMonths" type="number" min="1" value={data.rules.retentionMonths} disabled={!data.admin} /></div>
         <div class="space-y-1"><Label for="pickupMinutes">{m.support_rules_pickup()}</Label><Input id="pickupMinutes" name="pickupMinutes" type="number" min="1" value={data.rules.pickupMinutes} disabled={!data.admin} /></div>
-        <div class="space-y-1 sm:col-span-2" data-testid="support-booking-page">
-          <Label for="bookingPageId">{m.support_rules_booking()}</Label>
-          {#if data.bookingPages?.ok}
-            <NativeSelect id="bookingPageId" name="bookingPageId" containerClass="w-full">
-              <option value="" selected={data.rules.bookingPageId === null}>{m.support_rules_booking_none()}</option>
-              {#each data.bookingPages.value.pages as p (p.id)}
-                <option value={p.id} selected={data.rules.bookingPageId === p.id}>{p.title}{p.active ? '' : ` ${m.support_rules_booking_off()}`}</option>
-              {/each}
-            </NativeSelect>
-            <p class="text-xs text-muted-foreground">{m.support_rules_booking_help()}</p>
-          {:else if data.bookingPages}
-            <input type="hidden" name="bookingPageId" value={data.rules.bookingPageId ?? ''} />
-            <ErrorNotice class="text-xs" error={data.bookingPages.error.error} agent={data.bookingPages.error.agent} attempted={m.support_rules_booking()} />
-          {:else}
-            <p class="text-sm">{data.rules.bookingPageId ?? m.support_rules_booking_none()}</p>
-          {/if}
-        </div>
         <div class="space-y-1 sm:col-span-2" data-testid="support-reply-from">
           <Label for="replyFrom">{m.support_rules_reply_from()}</Label>
           {#if data.senders?.ok}

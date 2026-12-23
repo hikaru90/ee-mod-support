@@ -25,7 +25,7 @@ import type { VisitorMessageInput } from './index'
  *
  *   Clef understands (intent, area, mood, urgency) → knowledge search (allowlist only) → Clef answerable
  *   → the LLM writes from the passages → Clef answer_safe → escalation.ts's rules → the module's own
- *   actions (reply, gap, contact, booking link, escalation).
+ *   actions (reply, gap, contact, escalation).
  *
  * Every step's result is recorded per message (pipeline_step) before the next runs, so a re-run after
  * a crash reads what was decided and never asks, writes or sends twice. A Clef question that comes back
@@ -242,15 +242,14 @@ async function answer(d: PipelineDeps, conv: Conversation, msg: Message, base: M
   if (rule.escalate) return escalated(d, conv, msg, once, rule)
   if (written && u.intent !== 'sales_interest') return
 
-  // Sales interest: the booking link and an ask for an email (plan §2.4).
+  // Sales interest: an ask for an email (owner 2026-12-23: booking pages stay out of Support).
   if (u.intent === 'sales_interest') {
-    if (rules.bookingPageId) {
-      const link = await once('booking_link', () => d.bookingLink(rules.bookingPageId as string))
-      await say(d, conv, msg, once, 'reply:booking', 'bookingOffer', link)
-    }
     if (!conv.email) {
       await say(d, conv, msg, once, 'reply:ask_email', 'askEmail')
       await askedEmail(d, conv, once)
+    } else if (!written) {
+      // The email is known and there is no answer: say so, never stay silent.
+      await say(d, conv, msg, once, 'reply:cant_answer', 'cantAnswer', rules.docsUrl)
     }
     await maybeContact(d, conv, 'sales interest in the website support chat')
     if (written) return
