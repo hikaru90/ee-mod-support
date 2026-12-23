@@ -113,6 +113,9 @@ knowledge index refresh, on the module's tick.
 - **Booking page picker:** settings lists exactly the company owner's booking pages
   (`support.booking_pages`, Calendar as the owner) and says why; `support.rules_set` refuses any other or
   a switched-off one.
+- **Knowledge folder picker:** settings browses Drive as the admin looking (`support.drive_folders`);
+  `support.knowledge_sources_set` refuses a folder the company owner can't open, because the pipeline reads
+  it as the owner. Only the folder's own files are read.
 - Migration `0003_finish` (add-only): `conversation.email_asked_at`, `conversation.consent_at`,
   `rules.reply_from`, table `blocked_visitor`.
 
