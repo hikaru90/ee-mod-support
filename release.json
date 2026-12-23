@@ -10,7 +10,9 @@
   ],
   "public": {
     "static": [
-      "widget.js"
+      "widget.js",
+      "inter-400.woff2",
+      "inter-500.woff2"
     ]
   }
 }

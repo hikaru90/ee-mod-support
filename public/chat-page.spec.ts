@@ -32,4 +32,25 @@ describe('chat page', () => {
     expect(html).not.toMatch(/location\.search|searchParams/)
     expect(html).toContain("d.type !== 'ee-support:visitor'")
   })
+
+  it('inside an instance the chat is black and white like the app; a channel’s own accent still wins', () => {
+    const page = (kind: 'website' | 'instances', accentColor: string | null) =>
+      renderChatPage({ site: { ...site('s'), kind, style: { ...DEFAULT_STYLE, accentColor } }, parents: ['https://k.de'], locale: 'en', retentionMonths: 12, nonce: NONCE })
+    expect(page('instances', null)).toContain(':root{--accent:#18181b}')
+    expect(page('instances', '#abcdef')).not.toContain(':root{--accent:#18181b}')
+    expect(page('instances', '#abcdef')).toContain('--accent:#abcdef;')
+    expect(page('website', null)).not.toContain(':root{--accent:#18181b}')
+  })
+
+  it('only the chat inside an instance has the app look: see-through, themed by the app, its own message line', () => {
+    const page = (s: ReturnType<typeof site>) => renderChatPage({ site: s, parents: ['https://k.de'], locale: 'en', retentionMonths: 12, nonce: NONCE })
+    const app = page(instancesSite('i'))
+    expect(app).toContain('<body class="app">')
+    expect(app).toContain('html,body{background:none}')
+    expect(app).toContain('id="mark"')
+    const web = page(site('s'))
+    expect(web).toContain('<body>')
+    expect(web).not.toContain('.app ')
+    expect(web).not.toContain('id="mark"')
+  })
 })

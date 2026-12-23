@@ -35,6 +35,13 @@ and the public chat page + endpoints under `/pub/support/…` (`public/`, coreAp
           data-pass="<pass>" data-name="<name>" data-email="<email>" async></script>
   ```
 
+  In an instance the launcher turns into the chat (sideways into the message line, then up) and back; it and
+  the open chat (by its header) can be dragged anywhere, the place is kept in that browser. The chat page has
+  its own look there (`APP_CSS`) and follows the app's theme. `data-launcher="menu"` says the page has its own entry for phones: below 768px no
+  launcher is drawn and the chat fills the screen. The widget fires `ee-support:available` on `window`
+  once the chat can be opened; the page opens it with `window.dispatchEvent(new CustomEvent('ee-support:open'))`.
+  On a website nothing of this applies: the launcher stays in the look's corner.
+
   There is at most one `instances` site (`support.site_create` refuses a second; the stores and the
   partial unique index `site_one_instances` hold it too), so a request with a pass and no `?site=` goes
   to it; with none, the chat answers "This support instance has no customers channel yet; add one in

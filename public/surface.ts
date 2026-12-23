@@ -135,6 +135,8 @@ const conversationView = (c: Conversation, names: Record<string, string> = {}) =
 /** The site's colours: its own where set, else the active Brand visual set's (resolved per request, so a brand change shows at once). */
 async function lookOf(d: VisitorDeps, site: Site): Promise<Site> {
   const s = site.style
+  // The customers channel lives inside other companies' apps: neutral like the app, never our brand's colours.
+  if (site.kind === 'instances') return site
   if (s.accentColor && s.backgroundColor && s.textColor) return site
   const brand = await d.brandColors()
   if (!brand) return site
@@ -215,7 +217,12 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
     rateLimit: RATE_LIMIT,
     visitorToken: (request) => readVisitorToken(request),
     allowedOrigins: async ({ url }) => originsFor(url),
-    static: { 'widget.js': { file: 'widget.js', contentType: 'text/javascript; charset=utf-8' } },
+    static: {
+      'widget.js': { file: 'widget.js', contentType: 'text/javascript; charset=utf-8' },
+      // The app's font for the chat inside an instance (Inter, SIL OFL: client/inter-LICENSE.txt).
+      'inter-400.woff2': { file: 'inter-400.woff2', contentType: 'font/woff2' },
+      'inter-500.woff2': { file: 'inter-500.woff2', contentType: 'font/woff2' },
+    },
     routes: [
       {
         pattern: '/chat',
