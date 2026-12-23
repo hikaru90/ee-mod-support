@@ -19,7 +19,7 @@ describe('support decision kinds', () => {
   })
 
   it('the plan’s closed sets (§2.1–2.3)', () => {
-    expect(MESSAGE_INTENT.choices).toEqual(['question', 'problem', 'billing', 'sales_interest', 'complaint', 'wants_person', 'feedback', 'spam_abuse'])
+    expect(MESSAGE_INTENT.choices).toEqual(['question', 'problem', 'billing', 'sales_interest', 'complaint', 'wants_person', 'feedback', 'greeting', 'thanks', 'spam_abuse'])
     expect(MOOD.choices).toEqual(MOODS)
     expect(ANSWERABLE.choices).toEqual(['yes', 'partly', 'no'])
     expect(NEEDS_PERSON.choices).toEqual(['yes', 'no'])

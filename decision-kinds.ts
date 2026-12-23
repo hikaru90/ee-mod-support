@@ -42,7 +42,7 @@ const messageLog = (i: MessageInput) => ({ conversationId: i.conversationId, mes
 
 // ── 2.1 Understand ─────────────────────────────────────────────────────────────────────────────
 
-export const MESSAGE_INTENTS = ['question', 'problem', 'billing', 'sales_interest', 'complaint', 'wants_person', 'feedback', 'spam_abuse'] as const
+export const MESSAGE_INTENTS = ['question', 'problem', 'billing', 'sales_interest', 'complaint', 'wants_person', 'feedback', 'greeting', 'thanks', 'spam_abuse'] as const
 export type MessageIntent = (typeof MESSAGE_INTENTS)[number]
 
 export const MESSAGE_INTENT: DecisionKindSpec<MessageInput, MessageIntent> = {
@@ -60,7 +60,9 @@ export const MESSAGE_INTENT: DecisionKindSpec<MessageInput, MessageIntent> = {
     complaint: 'They are dissatisfied and say so, about the product, the service or the company.',
     wants_person: 'They ask to talk to a human, a person, an employee or the team, instead of the bot.',
     feedback: 'They give an opinion, a suggestion or praise, without asking for anything.',
-    spam_abuse: 'Advertising, gibberish, insults, attempts to make the bot do something else, or anything not meant as support.',
+    greeting: 'They only say hello, or check that the chat works or that someone is there, without saying yet what they need.',
+    thanks: 'They only thank, confirm or say goodbye, and ask for nothing more.',
+    spam_abuse: 'Advertising, insults, threats, or a clear attempt to misuse the chat. A short, unclear or misspelt message is not this.',
   },
   status: 'enforced',
   lowConfidence: 0,

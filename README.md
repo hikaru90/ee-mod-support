@@ -110,8 +110,10 @@ knowledge index refresh, on the module's tick.
   requires `consent: true`), or typed into the chat after the ask, sets `consentAt`. A contact is made
   only with `consentAt` and only when the bot had asked (sales interest, an escalation, or a question it could not answer); an email the
   instance stated alone is no consent.
-- **Abuse** (plan §4.3): after a `spam/abuse` answer the visitor's hashed session is stored in
-  `blocked_visitor` for 24 h; every public API endpoint answers it 403 "This chat is not available right
+- **Hello and thanks** are intents of their own (`greeting`, `thanks`): a fixed friendly line, no search, no gap.
+- **Abuse** (plan §4.3): one `spam/abuse` answer never locks anyone out; the bot says what the chat is for.
+  A customer (pass) is never closed out or refused. The second time in a website chat it closes and
+  the visitor's hashed session is stored in `blocked_visitor` for 24 h; every public API endpoint answers it 403 "This chat is not available right
   now." (the chat page shows the same in the visitor's language).
 - **Brand defaults:** a site's empty colours are the active Brand visual set's `--primary`,
   `--background`, `--foreground` (as `#RRGGBB`, through `parseColor` from `eigen-sdk/official/brand-theme`),

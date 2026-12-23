@@ -26,6 +26,9 @@ type Notice = {
   askEmailForPerson: () => string
   askEmail: () => string
   abuse: () => string
+  offTopic: () => string
+  greeting: () => string
+  thanks: () => string
 }
 
 const en: Notice = {
@@ -36,6 +39,9 @@ const en: Notice = {
   askEmailForPerson: () => 'Nobody from our team is available right now. Please leave your email address here, and a person replies by email.',
   askEmail: () => 'If you leave your email address here, we can get back to you.',
   abuse: () => 'This chat is for questions about our product and service. I’m closing it now.',
+  offTopic: () => 'This chat is for questions about our product and service. What can I help you with there?',
+  greeting: () => 'Hi! What can I help you with?',
+  thanks: () => 'You’re welcome! Write here any time you have another question.',
 }
 
 const de: Notice = {
@@ -46,6 +52,9 @@ const de: Notice = {
   askEmailForPerson: () => 'Gerade ist niemand aus unserem Team da. Hinterlass hier bitte deine E-Mail-Adresse, dann antwortet dir eine Person per E-Mail.',
   askEmail: () => 'Wenn du hier deine E-Mail-Adresse hinterlässt, melden wir uns bei dir.',
   abuse: () => 'Dieser Chat ist für Fragen zu unserem Produkt und Service. Ich schließe ihn jetzt.',
+  offTopic: () => 'Dieser Chat ist für Fragen zu unserem Produkt und Service. Wobei kann ich dir da helfen?',
+  greeting: () => 'Hallo! Wobei kann ich dir helfen?',
+  thanks: () => 'Gern! Schreib hier jederzeit, wenn du noch eine Frage hast.',
 }
 
 const CATALOG: Record<string, Notice> = { en, de }

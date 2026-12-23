@@ -67,11 +67,12 @@
   // (owner 2026-12-23): a soft shadow, the glass (blurs the page behind it), then its hairline border and three dots.
   var SHAPE = 'M24 .25H12C4 .25 .25 4 .25 11V15C.25 22 4 25.75 12 25.75H24.5L28 29.2Q29.2 30.2 29.2 28.8V25.1C33.6 23.9 35.75 20.5 35.75 15V11C35.75 4 32 .25 24 .25Z'
   function glassCss(side) {
-    return '.launcher{bottom:14px;' + side + ':14px;width:40px;height:40px;border-radius:14px;background:none;box-shadow:none;touch-action:none}' +
+    return '.launcher{bottom:14px;' + side + ':14px;width:49px;height:49px;border-radius:17px;background:none;box-shadow:none;touch-action:none}' +
     '.launcher:focus-visible{outline-color:#71717a;outline-offset:0}' +
-    '.launcher svg,.glass{position:absolute;left:2px;top:5px;width:36px;height:30px;overflow:visible}' +
-    '.launcher .shadow{top:7px;fill:#000;opacity:.18;filter:blur(4px)}' +
-    '.glass{clip-path:path("' + SHAPE + '");background:linear-gradient(160deg,rgba(255,255,255,.92),rgba(255,255,255,.7));-webkit-backdrop-filter:blur(7px) saturate(1.5);backdrop-filter:blur(7px) saturate(1.5);transition:background-color .15s}' +
+    '.launcher svg,.glass{position:absolute;left:2px;top:6px;width:45px;height:37.5px;overflow:visible}' +
+    '.launcher .shadow{top:8px;fill:#000;opacity:.18;filter:blur(4px)}' +
+    // The clip path is in the shape's own 36×30 px; the scale brings it to the drawn size.
+    '.glass{width:36px;height:30px;transform:scale(1.25);transform-origin:0 0;clip-path:path("' + SHAPE + '");background:linear-gradient(160deg,rgba(255,255,255,.92),rgba(255,255,255,.7));-webkit-backdrop-filter:blur(7px) saturate(1.5);backdrop-filter:blur(7px) saturate(1.5);transition:background-color .15s}' +
     '.launcher:hover .glass{background-color:rgba(255,255,255,.6)}' +
     '.launcher .rim{fill:none;stroke:#000;stroke-opacity:.1;stroke-width:.5}' +
     '.launcher .rim circle{fill:#000;fill-opacity:.2;stroke:none}' +
@@ -175,7 +176,7 @@
   /** An eigenEnterprise instance: the launcher itself turns into the chat, and both can be dragged. */
   function inApp() {
     var KEY = 'ee-support:place'
-    var SIZE = 40 // the launcher's box; its shape sits 2px inside
+    var SIZE = 49 // the launcher's box; its shape sits 2px inside
     var EDGE = 8
     var BAR = 66 // the message line's height (public/chat-page.ts, .app #composer)
     var full = window.matchMedia(FULL)
@@ -295,7 +296,7 @@
       var dark = frameBox.classList.contains('dark')
       var white = 'rgba(255,255,255,.92)'
       var ground = dark ? 'rgba(29,40,51,.97)' : 'rgba(242,242,242,.97)'
-      var from = { w: fresh ? (opening ? 36 : w) : parseFloat(now.width), h: fresh ? (opening ? 33 : h) : parseFloat(now.height) }
+      var from = { w: fresh ? (opening ? 45 : w) : parseFloat(now.width), h: fresh ? (opening ? 41 : h) : parseFloat(now.height) }
       if (opening) {
         // Sideways into the message line, then up to the conversation.
         play(
@@ -304,7 +305,7 @@
             [
               frameBox,
               [
-                { height: from.h + 'px', borderRadius: '14px', easing: 'cubic-bezier(.3,.6,.1,1)' },
+                { height: from.h + 'px', borderRadius: '17px', easing: 'cubic-bezier(.3,.6,.1,1)' },
                 { height: Math.max(from.h, BAR) + 'px', borderRadius: '33px', offset: 0.36, easing: 'cubic-bezier(.25,.9,.25,1)' },
                 { height: h + 'px', borderRadius: '20px' },
               ],
@@ -321,13 +322,13 @@
         // The way back: down to the message line, then sideways into the launcher.
         play(
           [
-            [frameBox, [{ width: from.w + 'px' }, { width: '36px' }], { duration: 220, delay: 210, easing: 'cubic-bezier(.4,0,.2,1)' }],
+            [frameBox, [{ width: from.w + 'px' }, { width: '45px' }], { duration: 220, delay: 210, easing: 'cubic-bezier(.4,0,.2,1)' }],
             [
               frameBox,
               [
                 { height: from.h + 'px', borderRadius: '20px', easing: 'cubic-bezier(.4,0,.2,1)' },
                 { height: Math.min(from.h, BAR) + 'px', borderRadius: '33px', offset: 0.55, easing: 'cubic-bezier(.4,0,.2,1)' },
-                { height: '33px', borderRadius: '14px' },
+                { height: '41px', borderRadius: '17px' },
               ],
               { duration: 430 },
             ],

@@ -246,6 +246,14 @@ describe('support public surface', () => {
     }
   })
 
+  it('a customer with a pass is never refused, even with a block stored earlier', async () => {
+    await call('POST', '/api/messages', { site: 'site_i', pass: proPass(), body: { text: 'hi', person: ANNA_AT_ACME } })
+    const c = (await store.conversations({ limit: 1 }))[0]
+    await store.blockVisitor(c.visitorSession, new Date(NOW.getTime() + 3_600_000))
+    expect((await call('POST', '/api/session', { site: 'site_i', pass: proPass(), body: {} })).status).toBe(200)
+    expect((await call('POST', '/api/messages', { site: 'site_i', pass: proPass(), body: { text: 'again', person: ANNA_AT_ACME } })).status).toBe(201)
+  })
+
   it('resume names who holds the chat and whether an email is still asked for', async () => {
     await call('POST', '/api/messages', { body: { text: 'Hi' } })
     const c = (await store.conversations({ limit: 1 }))[0]

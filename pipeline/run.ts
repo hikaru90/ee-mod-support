@@ -191,8 +191,20 @@ async function answer(d: PipelineDeps, conv: Conversation, msg: Message, base: M
   if (u.area !== conv.area || (u.mood && u.mood !== conv.mood))
     conv = await d.store.updateConversation(conv.id, { area: u.area ?? conv.area, mood: u.mood ?? conv.mood })
 
-  // Spam or abuse: a short neutral reply, then the chat closes (plan §4.3).
-  if (u.intent === 'spam_abuse') {
+  // Only a hello or a thank-you: a short friendly line, nothing to search. "Talk to a person" still goes on.
+  if (!talkToPerson && (u.intent === 'greeting' || u.intent === 'thanks')) {
+    await say(d, conv, msg, once, `reply:${u.intent}`, u.intent)
+    return
+  }
+
+  // Spam or abuse (plan §4.3). One reading can be wrong, so it never locks anyone out by itself: the first
+  // time the bot says what the chat is for. A customer (proven by the pass) is never closed out or refused.
+  if (u.intent === 'spam_abuse' && !(talkToPerson && conv.tier !== 'visitor')) {
+    if (conv.tier !== 'visitor' || !(await abusedBefore(d, conv, msg))) {
+      await say(d, conv, msg, once, 'reply:off_topic', 'offTopic')
+      return
+    }
+    // Again, on a website: a short neutral reply, then the chat closes.
     await say(d, conv, msg, once, 'reply:abuse', 'abuse')
     await once('close', async () => {
       await d.store.updateConversation(conv.id, { state: 'closed', closedAt: d.now() })
@@ -270,6 +282,12 @@ async function answer(d: PipelineDeps, conv: Conversation, msg: Message, base: M
     await d.emit('support.gap_found', { conversationId: conv.id, gapId: g.id, area: u.area, tier: conv.tier })
     return g.id
   })
+}
+
+/** Whether an earlier message of this chat was already read as spam/abuse. */
+async function abusedBefore(d: PipelineDeps, conv: Conversation, msg: Message): Promise<boolean> {
+  const all = await d.store.messages(conv.id)
+  return all.slice(0, all.findIndex((m) => m.id === msg.id)).some((m) => m.answers['support.message_intent'] === 'spam_abuse')
 }
 
 async function escalated(d: PipelineDeps, conv: Conversation, msg: Message, once: Once, rule: Extract<Escalation, { escalate: true }>): Promise<void> {

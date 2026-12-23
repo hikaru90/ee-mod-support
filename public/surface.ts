@@ -39,8 +39,8 @@ import { tierOfPlan, verifyPass, type PassKeys, type SupportPass } from './pass'
  *    gate, tighter than any `https:`). Tier from the pass's plan: pro → `pro`, free → `user`. The
  *    person's name and email come from the instance with the first message, unsigned, and are kept as such.
  *
- * The tier is fixed when the conversation starts, never later. A visitor whose message Clef read as
- * spam/abuse is refused (403, neutral) for ABUSE_BLOCK_HOURS (plan §4.3).
+ * The tier is fixed when the conversation starts, never later. A website visitor whose messages Clef read
+ * as spam/abuse twice is refused (403, neutral) for ABUSE_BLOCK_HOURS (plan §4.3); a customer never is.
  */
 
 export type VisitorDeps = {
@@ -177,7 +177,7 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
     if (isProblem(pass)) return refuse(pass, locale)
     const token = event.visitor.visitorToken
     if (!token) return fail(401, 'pub_start_session', locale)
-    if (await refused(d, token)) return fail(403, 'pub_unavailable', locale)
+    if (!pass && (await refused(d, token))) return fail(403, 'pub_unavailable', locale)
     return { d, site, token, pass, locale }
   }
 
@@ -284,7 +284,7 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
             const d = await deps()
             const pass = await passFor(d, site, event.url)
             if (isProblem(pass)) return refuse(pass, locale)
-            if (event.visitor.visitorToken && (await refused(d, event.visitor.visitorToken))) return fail(403, 'pub_unavailable', locale)
+            if (!pass && event.visitor.visitorToken && (await refused(d, event.visitor.visitorToken))) return fail(403, 'pub_unavailable', locale)
             const token = event.visitor.visitorToken ?? d.newVisitorToken()
             const c = await d.store.openConversationOf(site.id, visitorSessionOf(token))
             const headers = { [VISITOR_HEADER]: token }

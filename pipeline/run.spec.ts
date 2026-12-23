@@ -255,9 +255,55 @@ describe('one visitor message', () => {
     expect(contacts).toEqual([])
   })
 
-  it('spam/abuse: a short neutral reply, then the chat closes and the visitor is refused for 24 h', async () => {
+  it.each([
+    ['greeting', 'hi', 'Hi! What can I help you with?'],
+    ['thanks', 'thanks, bye', 'You’re welcome! Write here any time you have another question.'],
+  ])('only a %s: a short friendly line, no search, no gap, the chat stays open', async (intent, text, reply) => {
+    answers = { 'support.message_intent': intent }
+    const { c, m } = await chat({ tier: 'pro' }, text)
+    await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
+    expect(await botTexts(c)).toEqual([reply])
+    expect(await store.conversation(c.id)).toMatchObject({ state: 'open' })
+    expect(asked).not.toContain('support.answerable')
+    expect(await store.gaps({ open: true })).toEqual([])
+  })
+
+  it('a customer who only said hello and asks for a person gets one', async () => {
+    answers = { 'support.message_intent': 'greeting' }
+    const { c, m } = await chat({ tier: 'pro', email: 'v@k.de' }, 'hi')
+    await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: true })
+    expect((await store.conversation(c.id))?.escalatedAt).not.toBeNull()
+  })
+
+  /** A chat whose first message was already read as spam/abuse, and a second one. */
+  async function secondStrike(tier: Conversation['tier']) {
+    const c = await store.addConversation(conversation('s1', { language: 'en', tier }))
+    const say = (text: string, before: Record<string, string>) =>
+      store.addMessage({ conversationId: c.id, author: 'visitor', personId: null, text, sources: [], decisionIds: [], answers: before, at: NOW })
+    await say('buy cheap pills', { 'support.message_intent': 'spam_abuse' })
+    return { c, m: await say('buy cheap pills now', {}) }
+  }
+
+  it('spam/abuse the first time: the bot says what the chat is for; nobody is closed out or refused', async () => {
     answers = { 'support.message_intent': 'spam_abuse' }
     const { c, m } = await chat({}, 'buy cheap pills')
+    await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
+    expect(await store.conversation(c.id)).toMatchObject({ state: 'open' })
+    expect(await botTexts(c)).toEqual(['This chat is for questions about our product and service. What can I help you with there?'])
+    expect(await store.visitorBlockedUntil(c.visitorSession, NOW)).toBeNull()
+  })
+
+  it.each(['user', 'pro'] as const)('spam/abuse again from a customer (%s): still open, never refused', async (tier) => {
+    answers = { 'support.message_intent': 'spam_abuse' }
+    const { c, m } = await secondStrike(tier)
+    await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
+    expect(await store.conversation(c.id)).toMatchObject({ state: 'open' })
+    expect(await store.visitorBlockedUntil(c.visitorSession, NOW)).toBeNull()
+  })
+
+  it('spam/abuse again on a website: a short neutral reply, then the chat closes and the visitor is refused for 24 h', async () => {
+    answers = { 'support.message_intent': 'spam_abuse' }
+    const { c, m } = await secondStrike('visitor')
     await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
     expect(await store.conversation(c.id)).toMatchObject({ state: 'closed' })
     expect(published.map((p) => p.e.type)).toContain('closed')
