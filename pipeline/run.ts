@@ -93,7 +93,9 @@ export async function runVisitorMessage(d: PipelineDeps, input: VisitorMessageIn
   // wait itself (a re-run after a crash) still gets its reply.
   if (conv.state !== 'open' && !(conv.state === 'waiting' && (await d.pipeline.step(msg.id, 'escalate')))) return
 
-  const history = all.slice(Math.max(0, at - HISTORY), at).map((m) => `${m.author}: ${m.text}`)
+  // The button comes after the last message and its reply: both are part of the conversation then.
+  const until = input.talkToPerson ? all.length : at
+  const history = all.slice(Math.max(0, until - HISTORY), until).map((m) => `${m.author}: ${m.text}`)
   const base: MessageInput = { conversationId: conv.id, messageId: msg.id, text: msg.text, history }
 
   await d.publish(conv.id, { type: 'typing', on: true })
@@ -223,13 +225,15 @@ async function answer(d: PipelineDeps, conv: Conversation, msg: Message, base: M
       ? await once('needs_person', async () => choiceOf(await d.decide(NEEDS_PERSON, { ...base, intent: u.intent, mood: u.mood, aiCouldAnswer: known })) ?? 'no')
       : 'not_asked'
   const rule: Escalation = spam ? { escalate: false, reason: 'not_needed' } : shouldEscalate({ tier: conv.tier, talkToPerson, intent: u.intent, needsPerson })
+  // The button runs the last message again, which has its reply already: what happens now is a step of its own.
+  const run = talkToPerson ? 'person' : 'reply'
   const unanswered = !capped && !known && NEEDS_KNOWLEDGE.has(u.intent)
 
-  const happened = await once<Happened[]>('happened', async () => {
+  const happened = await once<Happened[]>(`${run}:happened`, async () => {
     if (rule.escalate) {
       const out = await once('escalate', () => escalate(d, conv, rule.reason))
-      if (out.visitorNotice === 'waiting') return [{ what: 'waiting' }]
-      return [out.visitorNotice === 'by_email' ? { what: 'by_email', when: out.nextAtText } : { what: 'ask_email_for_person' }]
+      const told: Happened = out.visitorNotice === 'waiting' ? { what: 'waiting' } : out.visitorNotice === 'by_email' ? { what: 'by_email', when: out.nextAtText } : { what: 'ask_email_for_person' }
+      return talkToPerson ? [{ what: 'pressed_person' }, told] : [told]
     }
     if (closing) return [{ what: 'closing' }]
     if (capped) return [{ what: 'cost_cap' }]
@@ -239,7 +243,7 @@ async function answer(d: PipelineDeps, conv: Conversation, msg: Message, base: M
   })
 
   // 4. The LLM writes the one reply, 5. Clef checks it.
-  const sent = await reply(d, conv, msg, base, once, 'reply', { company, judged: { ...u, answerable }, passages, docsUrl: rules.docsUrl, happened })
+  const sent = await reply(d, conv, msg, base, once, run, { company, judged: { ...u, answerable }, passages, docsUrl: rules.docsUrl, happened })
   if (sent && happened.some((h) => h.what === 'ask_email' || h.what === 'ask_email_for_person')) await askedEmail(d, conv, once)
 
   if (closing) {

@@ -39,6 +39,7 @@ export const GUARDRAILS = [
  * own words. The rules (run.ts, escalation.ts) decide these; nothing here is ever sent as it stands.
  */
 export type Happened =
+  | { what: 'pressed_person' }
   | { what: 'waiting' }
   | { what: 'by_email'; when: string | null }
   | { what: 'ask_email_for_person' }
@@ -48,6 +49,8 @@ export type Happened =
 
 export function happenedText(h: Happened): string {
   switch (h.what) {
+    case 'pressed_person':
+      return 'The visitor has just pressed the button “Talk to a person”. Reply to that; do not answer their last message again.'
     case 'waiting':
       return 'A person from the team has been asked to take over and joins this chat shortly. Tell the visitor.'
     case 'by_email':

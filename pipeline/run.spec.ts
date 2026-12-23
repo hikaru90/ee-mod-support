@@ -423,6 +423,20 @@ describe('escalation (pro only)', () => {
     expect(contacts).toEqual([])
   })
 
+  it('the button after an answered message (the visitor page runs that message again): a person is asked and the visitor hears it', async () => {
+    answers = { ...SAFE, 'support.message_intent': 'question', 'support.answerable': 'yes' }
+    const { c, m } = await chat(pro)
+    await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
+    expect(pushed).toEqual([])
+    writeText = 'Someone is on the way.'
+    await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: true })
+    expect((await store.conversation(c.id))?.state).toBe('waiting')
+    expect(pushed.map((p) => p.to)).toEqual(['anna'])
+    expect(await botTexts(c)).toEqual(['Pro costs €30 per seat.', 'Someone is on the way.'])
+    expect(replies()[1]).toContain('pressed the button')
+    expect(replies()[1]).toContain('bot: Pro costs €30 per seat.')
+  })
+
   it('the push is written in the language of the person pushed', async () => {
     locales = { anna: 'de' }
     const { c, m } = await chat(pro)
