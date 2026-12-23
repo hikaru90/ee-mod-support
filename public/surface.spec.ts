@@ -69,7 +69,7 @@ const settle = () => new Promise((r) => setTimeout(r, 0))
 describe('support public surface', () => {
   it('declares sane limits, the widget file, and the site’s own origins (none for an unknown site)', async () => {
     expect(surface.rateLimit).toEqual(RATE_LIMIT)
-    expect(Object.keys(surface.static ?? {})).toEqual(['widget.js'])
+    expect(Object.keys(surface.static ?? {})).toEqual(['widget.js', 'inter-400.woff2', 'inter-500.woff2'])
     const q = (s: string) => ({ url: new URL(`https://os.k.de/pub/support/chat?site=${s}`), params: {}, route: '/chat', request: new Request('https://os.k.de') })
     expect(await surface.allowedOrigins(q('site_1'))).toEqual(['https://k.de'])
     expect(await surface.allowedOrigins(q('nope'))).toEqual([])

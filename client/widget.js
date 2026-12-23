@@ -76,12 +76,12 @@
     '.launcher .rim{fill:none;stroke:#000;stroke-opacity:.1;stroke-width:.5}' +
     '.launcher .rim circle{fill:#000;fill-opacity:.2;stroke:none}' +
     '.launcher.gone{visibility:hidden}' +
-    '.panel{border-radius:20px;overflow:hidden;background:rgba(255,255,255,.92);-webkit-backdrop-filter:blur(24px) saturate(1.5);backdrop-filter:blur(24px) saturate(1.5);box-shadow:0 0 0 .5px rgba(0,0,0,.1),0 2px 6px rgba(0,0,0,.05),0 16px 48px rgba(0,0,0,.16)}' +
-    '.panel.dark{background:rgba(36,47,59,.94);box-shadow:0 0 0 .5px rgba(255,255,255,.14),0 16px 48px rgba(0,0,0,.4)}' +
+    '.panel{border-radius:20px;overflow:hidden;background:rgba(242,242,242,.97);-webkit-backdrop-filter:blur(24px) saturate(1.5);backdrop-filter:blur(24px) saturate(1.5);box-shadow:0 0 0 .5px rgba(0,0,0,.1),0 2px 6px rgba(0,0,0,.05),0 16px 48px rgba(0,0,0,.16)}' +
+    '.panel.dark{background:rgba(29,40,51,.97);box-shadow:0 0 0 .5px rgba(255,255,255,.14),0 16px 48px rgba(0,0,0,.4)}' +
     // The chat keeps its final size, pinned to the corner the panel grows from: growing only uncovers it.
     '.panel iframe{position:absolute;opacity:0;transition:opacity .18s}' +
     '.panel.ready iframe{opacity:1}' +
-    '.x{position:absolute;top:10px;right:10px;width:32px;height:32px;padding:0;border:0;border-radius:11px;background:none;color:#6b6b70;cursor:pointer}' +
+    '.x{position:absolute;top:8px;right:8px;width:32px;height:32px;padding:0;border:0;border-radius:11px;background:none;color:#5c5c5c;cursor:pointer}' +
     '.x:hover{background:rgba(0,0,0,.05);color:#1d1d1f}' +
     '.x:focus-visible{outline:2px solid #71717a}' +
     '.x svg{position:absolute;left:8px;top:8px;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round}' +
@@ -133,9 +133,9 @@
       '.panel[hidden]{display:none}' +
       '.panel iframe{border:0;width:100%;height:100%;display:block}' +
       // Over the chat page's header (public/chat-page.ts), left of its close button.
-      '.grip{position:absolute;top:0;left:0;right:52px;height:52px;cursor:grab;touch-action:none}' +
+      '.grip{position:absolute;top:0;left:0;right:52px;height:48px;cursor:grab;touch-action:none}' +
       (movable ? glassCss(side) : '') +
-      '@media ' + FULL + '{.panel{left:0!important;right:0!important;top:0!important;bottom:0!important;width:100%!important;height:100%!important;border-radius:0;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}.grip{display:none}' + (movable ? '.panel iframe{inset:0!important;width:100%!important;height:100%!important;padding:inherit;box-sizing:border-box}.x{top:calc(env(safe-area-inset-top) + 10px)}' : '') + (menuOnPhones ? '.launcher{display:none}' : '') + '}'
+      '@media ' + FULL + '{.panel{left:0!important;right:0!important;top:0!important;bottom:0!important;width:100%!important;height:100%!important;border-radius:0;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}.grip{display:none}' + (movable ? '.panel iframe{inset:0!important;width:100%!important;height:100%!important;padding:inherit;box-sizing:border-box}.x{top:calc(env(safe-area-inset-top) + 8px)}' : '') + (menuOnPhones ? '.launcher{display:none}' : '') + '}'
     while (button.firstChild) button.removeChild(button.firstChild)
     if (movable) glassBubble()
     else svg(button, { viewBox: '0 0 24 24' }, [['path', { d: ICONS[look.launcherIcon] || ICONS.chat }]])
@@ -177,7 +177,7 @@
     var KEY = 'ee-support:place'
     var SIZE = 40 // the launcher's box; its shape sits 2px inside
     var EDGE = 8
-    var BAR = 60 // the message line's height (public/chat-page.ts, .app #composer)
+    var BAR = 66 // the message line's height (public/chat-page.ts, .app #composer)
     var full = window.matchMedia(FULL)
     var still = window.matchMedia('(prefers-reduced-motion: reduce)')
     var isOpen = false
@@ -294,7 +294,7 @@
       var h = parseFloat(frameBox.style.height)
       var dark = frameBox.classList.contains('dark')
       var white = 'rgba(255,255,255,.92)'
-      var ground = dark ? 'rgba(36,47,59,.94)' : white
+      var ground = dark ? 'rgba(29,40,51,.97)' : 'rgba(242,242,242,.97)'
       var from = { w: fresh ? (opening ? 36 : w) : parseFloat(now.width), h: fresh ? (opening ? 33 : h) : parseFloat(now.height) }
       if (opening) {
         // Sideways into the message line, then up to the conversation.
@@ -305,7 +305,7 @@
               frameBox,
               [
                 { height: from.h + 'px', borderRadius: '14px', easing: 'cubic-bezier(.3,.6,.1,1)' },
-                { height: Math.max(from.h, BAR) + 'px', borderRadius: '30px', offset: 0.36, easing: 'cubic-bezier(.25,.9,.25,1)' },
+                { height: Math.max(from.h, BAR) + 'px', borderRadius: '33px', offset: 0.36, easing: 'cubic-bezier(.25,.9,.25,1)' },
                 { height: h + 'px', borderRadius: '20px' },
               ],
               { duration: 680 },
@@ -326,7 +326,7 @@
               frameBox,
               [
                 { height: from.h + 'px', borderRadius: '20px', easing: 'cubic-bezier(.4,0,.2,1)' },
-                { height: Math.min(from.h, BAR) + 'px', borderRadius: '30px', offset: 0.55, easing: 'cubic-bezier(.4,0,.2,1)' },
+                { height: Math.min(from.h, BAR) + 'px', borderRadius: '33px', offset: 0.55, easing: 'cubic-bezier(.4,0,.2,1)' },
                 { height: '33px', borderRadius: '14px' },
               ],
               { duration: 430 },

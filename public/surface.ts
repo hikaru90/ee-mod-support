@@ -217,7 +217,12 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
     rateLimit: RATE_LIMIT,
     visitorToken: (request) => readVisitorToken(request),
     allowedOrigins: async ({ url }) => originsFor(url),
-    static: { 'widget.js': { file: 'widget.js', contentType: 'text/javascript; charset=utf-8' } },
+    static: {
+      'widget.js': { file: 'widget.js', contentType: 'text/javascript; charset=utf-8' },
+      // The app's font for the chat inside an instance (Inter, SIL OFL: client/inter-LICENSE.txt).
+      'inter-400.woff2': { file: 'inter-400.woff2', contentType: 'font/woff2' },
+      'inter-500.woff2': { file: 'inter-500.woff2', contentType: 'font/woff2' },
+    },
     routes: [
       {
         pattern: '/chat',

@@ -41,6 +41,7 @@ export function chatPageCsp(nonce: string): string {
     `script-src 'nonce-${nonce}'`,
     `style-src 'nonce-${nonce}'`,
     "connect-src 'self'",
+    "font-src 'self'",
     'img-src https: data:',
     "base-uri 'none'",
     "form-action 'none'",
@@ -131,7 +132,7 @@ ${appLook}
   <button class="icon" id="close" type="button" hidden>&times;</button>
 </header>
 <main id="log" aria-live="polite"></main>
-<div id="typing" aria-live="polite"></div>${app ? '<p id="fine" hidden></p>' : ''}
+<div id="typing" aria-live="polite"></div>${app ? MARK : ''}
 <div class="bar">
   <button class="link" id="person" type="button" hidden></button>
   <button class="link" id="email-open" type="button" hidden></button>
@@ -147,60 +148,66 @@ ${appLook}
 
 const SEND_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3.5M3.75 7.5 8 3.25l4.25 4.25"/></svg>'
 
+/** The speech bubble in the empty chat's round mark. */
+const MARK = '<template id="mark"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM8 10h.01M12 10h.01M16 10h.01"/></svg></span></template>'
+
 /**
- * The chat inside an instance. The widget's panel is the ground (this page is see-through) and draws the
- * close button; the message line is exactly 60px high, because the launcher slides into it first
- * (client/widget.js BAR). Theme: the app's, by postMessage, not the system's.
+ * The chat inside an instance looks like the app's own assistant chat (core
+ * src/lib/components/assistant/assistant-chat-view.svelte; values from its layout.css): same font, header,
+ * empty state, bubbles, buttons and message line. The widget's panel is the ground (this page is
+ * see-through) and draws the close button; the message line is exactly 66px high, because the launcher
+ * slides into it first (client/widget.js BAR). Theme: the app's, by postMessage, not the system's.
  */
-const APP_CSS = `:root{--bg:#fff;--fg:#1d1d1f;--muted:#6b6b70;--line:rgba(0,0,0,.1);--bubble:rgba(0,0,0,.05);--field:#fff;color-scheme:light}
-:root[data-theme=dark]{--bg:#242f3b;--fg:#e1e5ea;--muted:#a5abb4;--line:rgba(255,255,255,.12);--bubble:rgba(255,255,255,.08);--field:#2b3742;color-scheme:dark}
-.app{font:14px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-.app header{height:52px;flex:none;padding:0 52px 0 18px;border:0}
-.app header h1{font-size:14px}
+const APP_CSS = `@font-face{font-family:Inter;font-weight:400;font-display:swap;src:url(static/inter-400.woff2) format("woff2")}
+@font-face{font-family:Inter;font-weight:500 700;font-display:swap;src:url(static/inter-500.woff2) format("woff2")}
+:root{--bg:#f2f2f2;--fg:#111;--muted:#5c5c5c;--line:rgba(0,0,0,.08);--soft:#e8e8e8;--card:#fff;--mine:#000;--on-mine:#fff;--button:#f4f4f4;--button-hover:#eee;--rim:inset 0 1.5px 1px #fff,inset 0 0 2px 1px rgba(255,255,255,.45),0 .5px 0 .5px rgba(0,0,0,.12),0 2px 4px rgba(0,0,0,.08);--ink-rim:inset 0 1px 1px rgba(255,255,255,.28),inset 0 0 2px 1px rgba(255,255,255,.07),0 .5px 0 .5px rgba(0,0,0,.35),0 2px 4px rgba(0,0,0,.14);color-scheme:light}
+:root[data-theme=dark]{--bg:#1d2833;--fg:#e1e5ea;--muted:#a5abb4;--line:rgba(255,255,255,.09);--soft:#243848;--card:#242f3b;--mine:#293f52;--on-mine:#e1e5ea;--button:#2f3b47;--button-hover:#36434f;--rim:inset 0 1px 1px rgba(255,255,255,.12),0 .5px 0 .5px rgba(0,0,0,.3),0 2px 4px rgba(0,0,0,.2);--ink-rim:0 .5px 0 .5px rgba(0,0,0,.4),0 2px 4px rgba(0,0,0,.2);color-scheme:dark}
+.app{font:14px/1.5 Inter,ui-sans-serif,system-ui,sans-serif}
+.app header{height:48px;flex:none;padding:0 48px 0 16px;border-color:var(--line)}
+.app header h1{font-size:14px;line-height:20px;font-weight:500}
 .app #close{display:none}
-.app #log{padding:8px 18px 12px;gap:14px;overscroll-behavior:contain}
-.app #log>:first-child{margin-top:auto}
-.app .msg{max-width:100%;padding:0}
-.app .msg.visitor{max-width:82%;padding:8px 14px;border-radius:18px;background:var(--bubble);color:var(--fg)}
+.app #log{padding:16px;gap:12px;overscroll-behavior:contain}
+.app .msg{max-width:100%;padding:4px 0;border-radius:0}
 .app .msg.bot,.app .msg.person{background:none}
-.app .hello{font-size:22px;line-height:1.25;font-weight:600;letter-spacing:-.015em;text-wrap:balance}
 .app .msg.bot>.who{display:none}
-.app .chips{flex-direction:column;gap:0;margin:0 -10px}
-.app .chip{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:40px;padding:8px 10px;border:0;border-radius:11px;font-size:14px;text-align:left}
-.app .chip::after{content:"";flex:none;width:6px;height:6px;margin-right:3px;border:solid var(--muted);border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
-.app .chip:hover{background:var(--bubble)}
-.app .note{font-size:12px}
-.app #fine{margin:0;padding:2px 18px 8px;font-size:11.5px;line-height:1.45;color:var(--muted)}
-.app #typing{display:flex;align-items:center;gap:5px;height:18px;min-height:0;padding:0 18px;font-size:0}
+.app .msg.visitor{max-width:85%;padding:10px 16px;border-radius:16px 16px 6px 16px;background:var(--mine);color:var(--on-mine)}
+.app #log.empty{align-items:center;justify-content:safe center;gap:6px;padding:16px 24px;text-align:center}
+.app .mark{display:flex;align-items:center;justify-content:center;flex:none;width:40px;height:40px;margin-bottom:8px;border-radius:50%;background:var(--accent);color:var(--on-accent)}
+.app .mark svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.app .empty .msg{align-self:center;padding:0;font-size:15px;line-height:1.375;font-weight:500}
+.app .privacy{padding:0;border:0;font-size:12px;line-height:16px;text-wrap:balance}
+.app .chips{flex-direction:column;align-items:center;gap:8px;margin-top:14px}
+.app .chip,.app .link{border:0;background:var(--button);color:var(--fg);box-shadow:var(--rim);font-size:12px;line-height:16px;font-weight:500;text-decoration:none}
+.app .chip{min-height:32px;padding:8px 14px;border-radius:11px}
+.app .link{height:24px;padding:0 10px;border-radius:10px}
+.app .chip:hover,.app .link:hover{background:var(--button-hover)}
+.app .chip:active,.app .link:active,.app .send:active{transform:translateY(1px)}
+.app .note{font-size:12px;line-height:16px}
+.app #typing{display:flex;align-items:center;gap:8px;align-self:flex-start;min-height:0;margin:0 16px 8px;padding:4px 12px;border-radius:99px;background:var(--soft);font-size:14px;line-height:20px}
 .app #typing:empty{display:none}
-.app #typing::before,.app #typing::after,.app #typing i{content:"";width:6px;height:6px;border-radius:50%;background:var(--muted);animation:dot 1.2s infinite}
-.app #typing i{animation-delay:.15s;order:1}.app #typing::after{animation-delay:.3s;order:2}
-.app .bar{padding:4px 18px 6px;gap:14px}
+.app #typing::before{content:"";width:12px;height:12px;border:1.75px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin 1s linear infinite}
+.app .bar{padding:4px 16px 4px;gap:8px}
 .app .bar:not(:has(>:not([hidden]))){display:none}
-.app .link{color:var(--muted);font-size:12.5px;text-underline-offset:3px}
-.app .link:hover{color:var(--fg)}
-.app .consent{padding:0 18px 6px}
-.app form{position:relative;flex:none;padding:8px;border:0}
-.app textarea,.app input{height:44px;max-height:132px;padding:11px 48px 11px 16px;border:0;border-radius:22px;background:var(--field);box-shadow:0 0 0 .5px var(--line),0 1px 3px rgba(0,0,0,.06);line-height:22px;outline-offset:0}
-.app textarea:focus-visible,.app input:focus-visible{outline:0;box-shadow:0 0 0 1px color-mix(in srgb,var(--fg) 18%,transparent),0 1px 3px rgba(0,0,0,.06)}
+.app .consent{padding:4px 16px 0}
+.app form{position:relative;flex:none;padding:8px 12px 12px;border:0}
+.app textarea,.app input{height:46px;max-height:166px;padding:10px 50px 10px 16px;border:1px solid var(--line);border-radius:24px;background:var(--card);box-shadow:0 1px 2px rgba(0,0,0,.05);line-height:24px;transition:border-color .15s}
+.app textarea:focus-visible,.app input:focus-visible{outline:0;border-color:color-mix(in srgb,var(--fg) 35%,transparent)}
 .app textarea::placeholder,.app input::placeholder{color:var(--muted)}
-.app .send{border-radius:16px;height:32px}
-.app #email-form .send{position:absolute;right:14px;top:14px;padding:0 12px;font-size:13px}
-.app #email{padding-right:92px}
-.app #send{position:absolute;right:14px;bottom:14px;width:32px;padding:0;transition:opacity .15s}
-.app #send svg{display:block;width:16px;height:16px;margin:auto;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
-.app #text:placeholder-shown+#send{opacity:.3}
+.app .send{position:absolute;right:19px;bottom:19px;height:32px;border-radius:11px;box-shadow:var(--ink-rim)}
+.app #email-save{padding:0 14px;font-size:12px;font-weight:500}
+.app #email{padding-right:100px}
+.app #send{width:32px;padding:0}
+.app #send svg{display:block;width:16px;height:16px;margin:auto;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.app #text:placeholder-shown+#send{opacity:.5}
 @media (pointer:coarse){.app textarea,.app input{font-size:16px}}
-@keyframes dot{0%,60%,100%{opacity:.25}30%{opacity:.9}}
-@keyframes rise{from{opacity:0;transform:translateY(10px)}}
+@keyframes spin{to{transform:rotate(1turn)}}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}}
 @media (prefers-reduced-motion:no-preference){
 .app .msg,.app .note{animation:rise .3s cubic-bezier(.2,.9,.25,1) both}
-:root[data-opening] .app header{animation:rise .35s .3s both}
-:root[data-opening] .app #fine{animation:rise .35s .22s both}
-:root[data-opening] .app .chip{animation:rise .4s .3s cubic-bezier(.2,.9,.25,1) both}
-:root[data-opening] .app .chip:nth-last-child(2){animation-delay:.35s}
-:root[data-opening] .app .chip:nth-last-child(3){animation-delay:.4s}
-:root[data-opening] .app .msg{animation:rise .4s .24s cubic-bezier(.2,.9,.25,1) both}
+:root[data-opening] .app header{animation:rise .3s .34s both}
+:root[data-opening] .app #log>*{animation:rise .4s .3s cubic-bezier(.2,.9,.25,1) both}
+:root[data-opening] .app .empty>.privacy{animation-delay:.27s}
+:root[data-opening] .app .empty>.chips{animation-delay:.23s}
 }
 `
 
@@ -275,21 +282,18 @@ function addMessage(m) {
   }
   log.appendChild(box)
   scroll()
-  return box
 }
 function showIntro(hasMessages) {
-  const hello = cfg.greeting ? addMessage({ author: 'bot', text: cfg.greeting, sources: [] }) : null
+  if (cfg.greeting) addMessage({ author: 'bot', text: cfg.greeting, sources: [] })
   if (hasMessages) return
   if (cfg.instances) {
-    // The greeting is the screen's headline until the first message; the privacy note sits on the message line.
-    if (hello) hello.classList.add('hello')
-    $('fine').textContent = S.visitor_privacy
-    $('fine').hidden = false
-  } else {
-    const p = el('div', 'privacy', S.visitor_privacy)
-    p.id = 'privacy'
-    log.appendChild(p)
+    // The app's empty state until the first message: the mark, the greeting, the privacy note, the questions.
+    log.classList.add('empty')
+    log.prepend($('mark').content.cloneNode(true))
   }
+  const p = el('div', 'privacy', S.visitor_privacy)
+  p.id = 'privacy'
+  log.appendChild(p)
   privacyShown = true
   if (cfg.suggested && cfg.suggested.length) {
     const chips = el('div', 'chips')
@@ -362,7 +366,7 @@ async function send(text) {
     const body = { text, language: navigator.language || null }
     if (cfg.instances) body.person = person
     const data = await api('/api/messages', body)
-    if (privacyShown) { const p = $('privacy'); if (p) p.remove(); const c = $('chips'); if (c) c.remove(); if (cfg.instances) { $('fine').hidden = true; for (const h of document.querySelectorAll('.hello')) h.classList.remove('hello') } privacyShown = false }
+    if (privacyShown) { const p = $('privacy'); if (p) p.remove(); const c = $('chips'); if (c) c.remove(); if (cfg.instances) { log.classList.remove('empty'); log.querySelector('.mark').remove() } privacyShown = false }
     addMessage(data.message)
     conversation = data.conversation
     canTalk = data.canTalkToPerson
@@ -410,7 +414,7 @@ async function stream() {
 function on(e) {
   switch (e.type) {
     case 'message': $('typing').textContent = ''; addMessage(e); return
-    case 'typing': $('typing').textContent = e.on ? S.visitor_typing : ''; if (e.on && cfg.instances) $('typing').appendChild(document.createElement('i')); return
+    case 'typing': $('typing').textContent = e.on ? S.visitor_typing : ''; return
     case 'person_joined': note(fill(S.visitor_joined, 'name', e.name)); return
     case 'person_left': note(S.visitor_left); return
     case 'ask_email': showEmailForm(false); return
@@ -429,7 +433,7 @@ function fit() {
   if (!cfg.instances) return
   const t = $('text')
   t.style.height = ''
-  t.style.height = Math.min(132, Math.max(44, t.scrollHeight)) + 'px'
+  t.style.height = Math.min(166, Math.max(46, t.scrollHeight + 2)) + 'px'
 }
 $('text').addEventListener('input', fit)
 $('composer').addEventListener('submit', (ev) => { ev.preventDefault(); send($('text').value) })
