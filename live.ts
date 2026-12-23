@@ -12,7 +12,7 @@ import { supportFeed } from './feed'
 import { knowledgeDue } from './pipeline/chores'
 import { fileDeskAnswer } from './pipeline/desk-answers'
 import { PgPipelineStore } from './pipeline/store'
-import { brandColors, emailSenders, ownerBookingPages, pipelineDeps, sendMailAs } from './pipeline/live'
+import { brandColors, driveFolders, emailSenders, ownerOpensFolder, ownerBookingPages, pipelineDeps, sendMailAs } from './pipeline/live'
 
 /**
  * The running module's wiring: official.ts binds the module context on every load (tools and
@@ -61,6 +61,8 @@ export async function supportDeps(): Promise<SupportDeps> {
     knowledgeChanged: () => knowledgeDue(new PgPipelineStore(ctx.data.db())),
     installOrigin: () => hubServices(ctx).origin(),
     bookingPages: ownerBookingPages,
+    driveFolders,
+    ownerOpensFolder,
     senders: emailSenders,
     sendMail: sendMailAs,
     aiReadiness: () => aiReadinessOf(ctx).check([...SUPPORT_AI_SLOTS]),

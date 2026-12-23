@@ -127,4 +127,6 @@ export type RulesView = {
 }
 export type BookingPageView = { id: string; title: string; active: boolean; url: string }
 export type SenderView = { address: string; displayName: string | null; isDefault: boolean }
+/** support.drive_folders: one level of Drive's folders. */
+export type DriveFoldersView = { folder: { id: string; name: string; files: number } | null; path: Array<{ id: string; name: string }>; folders: Array<{ id: string; name: string }> }
 export type KnowledgeView = { websitePages: boolean; driveFolderId: string | null; wikiPages: string[] }

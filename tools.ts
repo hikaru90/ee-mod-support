@@ -38,6 +38,9 @@ import {
  * instances chat is proven by Cloud's signed pass (public/pass.ts).
  */
 
+export type DriveFolderRef = { id: string; name: string }
+export type DriveFolders = { folder: (DriveFolderRef & { files: number }) | null; path: DriveFolderRef[]; folders: DriveFolderRef[] }
+
 export type SupportDeps = {
   now: () => Date
   store: SupportStore
@@ -52,6 +55,10 @@ export type SupportDeps = {
   fileDeskAnswer: (ctx: ToolContext, input: { question: string; answer: string; gapId: string | null }) => Promise<{ id: string }>
   /** The company owner's Calendar booking pages (the pipeline hands the rules' page out as the owner). */
   bookingPages: () => Promise<Array<{ id: string; title: string; active: boolean; url: string }>>
+  /** One level of Drive's folders (null = the top, with the folders shared with them), as the person asking. */
+  driveFolders: (ctx: ToolContext, folderId: string | null) => Promise<DriveFolders>
+  /** Whether the company owner can open a Drive folder: the pipeline reads the knowledge folder as the owner. */
+  ownerOpensFolder: (folderId: string) => Promise<boolean>
   /** The Email module's senders (email.sender_list), as the person asking. */
   senders: (ctx: ToolContext) => Promise<Array<{ address: string; displayName: string | null; isDefault: boolean }>>
   /** One email through the Email module (email.send_mail), as the person replying. */
@@ -788,7 +795,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
     {
       name: 'support.knowledge_sources_set',
       module: SUPPORT_MODULE_ID,
-      summary: 'Set what the support AI may answer from: websitePages (true/false), driveFolderId (one folder or null), wikiPages (slugs of wiki pages for customers). Replaces the whole allowlist.',
+      summary: 'Set what the support AI may answer from: websitePages (true/false), driveFolderId (one folder the company owner can open, support.drive_folders, or null; its own files, not its subfolders), wikiPages (slugs of wiki pages for customers). Replaces the whole allowlist.',
       auditClass: 'mutate',
       approvalRisk: 'public',
       activity: () => 'Changed the support knowledge sources',
@@ -798,6 +805,9 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       handler: async (ctx, input) => {
         const k = knowledgeSchema.parse(input)
         const d = await deps()
+        // A folder kept as it was is not checked again: the other sources can still be changed.
+        if (k.driveFolderId && k.driveFolderId !== (await d.store.knowledgeSources()).driveFolderId && !(await d.ownerOpensFolder(k.driveFolderId)))
+          throw await refusal(ctx, 'invalid_input', 'srv_folder_not_owner')
         const set = await d.store.setKnowledgeSources({ ...k, wikiPages: [...new Set(k.wikiPages)] })
         await d.knowledgeChanged()
         return set
@@ -885,6 +895,19 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       handler: async (ctx, input) => {
         none.parse(input)
         return { pages: await (await deps()).bookingPages() }
+      },
+    },
+    {
+      name: 'support.drive_folders',
+      module: SUPPORT_MODULE_ID,
+      summary:
+        'Browse Drive’s folders, as you see them, to choose the one the support AI answers from (support.knowledge_sources_set): the folders in folderId (omit for the top level, with folders shared with you), the path to it, and how many files it holds itself.',
+      auditClass: 'read',
+      permission: ADMIN,
+      inputSchema: z.object({ folderId: id.nullable().default(null) }).strict(),
+      handler: async (ctx, input) => {
+        const { folderId } = z.object({ folderId: id.nullable().default(null) }).strict().parse(input)
+        return (await deps()).driveFolders(ctx, folderId)
       },
     },
     {

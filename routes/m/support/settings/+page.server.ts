@@ -8,6 +8,7 @@ import {
   member,
   run,
   type BookingPageView,
+  type DriveFoldersView,
   type DutyView,
   type KnowledgeView,
   type ReadinessView,
@@ -25,9 +26,9 @@ import { serverMessages } from '../../../../server-messages'
  */
 
 /** A picker's choices for an admin; a failure (Calendar or Email off, a refusal) is shown at the picker, never hidden. */
-async function choices<T>(ctx: RegistryCall, attempted: string, tool: string): Promise<{ ok: true; value: T } | { ok: false; error: PageErrorReport }> {
+async function choices<T>(ctx: RegistryCall, attempted: string, tool: string, input: Record<string, unknown> = {}): Promise<{ ok: true; value: T } | { ok: false; error: PageErrorReport }> {
   try {
-    return { ok: true, value: await run<T>(ctx, tool, {}) }
+    return { ok: true, value: await run<T>(ctx, tool, input) }
   } catch (err) {
     return { ok: false, error: listingFailed(attempted, tool, err) }
   }
@@ -50,8 +51,13 @@ export const load = (async ({ locals, request, url }) => {
         choices<{ senders: SenderView[] }>(ctx, serverMessages.t('page_listing_senders', locale), 'support.reply_senders'),
       ])
     : [null, null]
+  // The chosen knowledge folder, by name; one this admin can't open (or Drive off) is said at the picker.
+  const folder =
+    admin && knowledge.driveFolderId
+      ? await choices<DriveFoldersView>(ctx, serverMessages.t('page_listing_folders', locale), 'support.drive_folders', { folderId: knowledge.driveFolderId })
+      : null
   // ?add: the desk's "Add a support chat" opens the dialog.
-  return { add: url.searchParams.has('add'), admin, me: ctx.principal.id, readiness, duty, who, rules, sites: sites.sites, knowledge, bookingPages, senders }
+  return { add: url.searchParams.has('add'), admin, me: ctx.principal.id, readiness, duty, who, rules, sites: sites.sites, knowledge, folder, bookingPages, senders }
 }) satisfies PageServerLoad
 
 const int = (form: FormData, name: string): number => {
@@ -143,6 +149,13 @@ export const actions = {
     }
     const out = await act('style', 'support_attempted_style', 'support.style_set', { siteId: field(form, 'siteId'), style }, ctx, locale)
     return out.ok ? { action: 'style' as const, ok: true as const } : out.failure
+  },
+  /** support.drive_folders: one level for the folder picker (folderId '' = the top). */
+  folders: async ({ locals, request }) => {
+    const { ctx, locale } = await member({ locals, request })
+    const folderId = orNull(field(await request.formData(), 'folderId'))
+    const out = await act<DriveFoldersView>('folders', 'support_folder_title', 'support.drive_folders', { folderId }, ctx, locale)
+    return out.ok ? { action: 'folders' as const, ok: true as const, level: out.value } : out.failure
   },
   /** support.knowledge_sources_set. */
   knowledge: async ({ locals, request }) => {

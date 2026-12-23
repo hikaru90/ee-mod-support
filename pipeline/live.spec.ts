@@ -65,3 +65,44 @@ describe('the pipeline’s calls into the core, outside any request', () => {
     await expect(d.createContact({ name: 'V', email: 'v@x.de', why: 'asked' })).resolves.toBeUndefined()
   })
 })
+
+describe('the knowledge folder in Drive', () => {
+  // Drive refuses with its own error class: no name, a code (ee-mod-drive service.ts DriveError).
+  const driveError = (code: string) => Object.assign(new Error('There is no such folder.'), { code })
+  const call = { principal: { id: 'ada', kind: 'human', roles: ['admin'] }, requestId: 'r' } as never
+  let asked: Array<{ tool: string; input: unknown; as: string }>
+  const drive = (answer: (tool: string, input: { folder_id?: string | null }) => unknown) => {
+    asked = []
+    ;(ctx as { registry: unknown }).registry = {
+      execute: async (tool: string, input: { folder_id?: string | null }, as: { principal: { id: string } }) => (asked.push({ tool, input, as: as.principal.id }), answer(tool, input)),
+    }
+  }
+
+  it('the top level is the person’s own folders and the ones shared with them, once each, no files', async () => {
+    const { driveFolders } = await import('./live')
+    drive((tool) =>
+      tool === 'drive.list'
+        ? { folder: null, path: [], items: [{ type: 'folder', id: 'a', name: 'A' }, { type: 'file', id: 'x', name: 'x.md' }] }
+        : { items: [{ type: 'folder', id: 'b', name: 'B' }, { type: 'folder', id: 'a', name: 'A' }] },
+    )
+    expect(await driveFolders(call, null)).toEqual({ folder: null, path: [], folders: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }] })
+    expect(asked.map((a) => a.as)).toEqual(['ada', 'ada'])
+  })
+
+  it('inside a folder: its own files are counted, shared ones are not asked for', async () => {
+    const { driveFolders } = await import('./live')
+    drive(() => ({ folder: { id: 'a', name: 'A' }, path: [], items: [{ type: 'file', id: 'x', name: 'x.md' }] }))
+    expect(await driveFolders(call, 'a')).toEqual({ folder: { id: 'a', name: 'A', files: 1 }, path: [], folders: [] })
+    expect(asked).toEqual([{ tool: 'drive.list', input: { folder_id: 'a' }, as: 'ada' }])
+  })
+
+  it('a gone folder is a refusal in the picker, and “no” for the owner; any other failure stays one', async () => {
+    const { driveFolders, ownerOpensFolder } = await import('./live')
+    drive(() => { throw driveError('not_found') })
+    await expect(driveFolders(call, 'gone')).rejects.toMatchObject({ name: 'KernelError', code: 'data_not_found', message: 'There is no such folder.' })
+    expect(await ownerOpensFolder('gone')).toBe(false)
+    expect(asked.at(-1)!.as).toBe('owner')
+    drive(() => { throw driveError('upstream') })
+    await expect(ownerOpensFolder('a')).rejects.toThrow()
+  })
+})

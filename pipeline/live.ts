@@ -10,6 +10,7 @@ import {
   notificationsOf,
   personLocale,
   presenceOf,
+  toolRefusal,
   type OfficialModuleContext,
   type RegistryCall,
   type ToolContext,
@@ -18,6 +19,7 @@ import { parseColor } from 'eigen-sdk/official/brand-theme'
 import { supportFeed } from '../feed'
 import { boundSupportContext } from '../live'
 import { PgSupportStore } from '../db-store'
+import type { DriveFolders } from '../tools'
 import { SUPPORT_AI_SLOTS, SUPPORT_MODULE_ID, SUPPORT_PAGE } from '../types'
 import type { PipelineDeps, SourceDoc } from './deps'
 import { PgPipelineStore } from './store'
@@ -120,6 +122,51 @@ export const carriedFor = (call: ToolContext): RegistryCall => ({
   principal: { id: call.principal.id, kind: call.principal.kind, roles: [...call.principal.roles], via: 'module', moduleId: SUPPORT_MODULE_ID, ...(call.principal.agentId ? { agentId: call.principal.agentId } : {}) },
   requestId: call.requestId,
 })
+
+const folderRef = z.object({ id: z.string(), name: z.string() })
+const folderItems = z.array(folderRef.extend({ type: z.enum(['file', 'folder']) }).passthrough())
+const driveLevel = z.object({ folder: folderRef.passthrough().nullable(), path: z.array(folderRef.passthrough()), items: folderItems }).passthrough()
+const driveShared = z.object({ items: folderItems }).passthrough()
+
+/** One level of Drive's folders as the person asking; the top level adds the folders shared with them. */
+export async function driveFolders(call: ToolContext, folderId: string | null): Promise<DriveFolders> {
+  const ctx = boundSupportContext()
+  const as = carriedFor(call)
+  const read = async <T>(tool: string, input: unknown, shape: z.ZodType<T>): Promise<T> => {
+    const out = await ctx.registry.execute(tool, input, as).catch((err: unknown) => {
+      throw driveRefuses(err) ? toolRefusal('data_not_found', err.message) : err
+    })
+    const parsed = shape.safeParse(out)
+    if (!parsed.success) throw new Error(`support: ${tool} answered an unexpected shape: ${parsed.error.message}`)
+    return parsed.data
+  }
+  const [level, shared] = await Promise.all([
+    read('drive.list', { folder_id: folderId }, driveLevel),
+    folderId === null ? read('drive.shared_with_me', {}, driveShared) : { items: [] },
+  ])
+  const ref = (f: { id: string; name: string }) => ({ id: f.id, name: f.name })
+  const folders = new Map([...level.items, ...shared.items].filter((i) => i.type === 'folder').map((f) => [f.id, ref(f)]))
+  return {
+    folder: level.folder ? { ...ref(level.folder), files: level.items.filter((i) => i.type === 'file').length } : null,
+    path: level.path.map(ref),
+    folders: [...folders.values()],
+  }
+}
+
+/** Whether `err` is Drive saying the item is missing or not this person's (its DriveError: another bundle's class without a name of its own, so known by its code; only used on Drive's own calls). */
+const driveRefuses = (err: unknown): err is Error =>
+  err instanceof Error && ['not_found', 'forbidden'].includes(String((err as Error & { code?: unknown }).code))
+
+/** Whether the owner can open a Drive folder. */
+export async function ownerOpensFolder(folderId: string): Promise<boolean> {
+  try {
+    await run(boundSupportContext(), 'drive.list', { folder_id: folderId }, driveList)
+    return true
+  } catch (err) {
+    if (driveRefuses(err)) return false
+    throw err
+  }
+}
 
 export type EmailSender = { address: string; displayName: string | null; isDefault: boolean }
 

@@ -1,8 +1,10 @@
 <script lang="ts">
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
+  import Folder from '@lucide/svelte/icons/folder'
   import { messageFns } from 'eigen-sdk/official'
   import { Button, Checkbox, CopyButton, docTitle, enhance, ErrorNotice, Input, Label, NativeSelect, PageFrame, PageHeader, resolve, Textarea, uiLocale, type PageProps, Heading } from 'eigen-sdk/official/ui'
   import AddChatDialog from '../../../../components/add-chat-dialog.svelte'
+  import FolderPicker from '../../../../components/folder-picker.svelte'
   import { supportMessages } from '../../../../messages'
   import type { SiteView } from '../../../../page-server'
   import type { actions, load } from './+page.server'
@@ -62,6 +64,12 @@
     previewSite = s.id
   }
   const preview = $derived(data.sites.find((s) => s.id === (previewSite ?? data.sites[0]?.id)) ?? null)
+
+  // The knowledge folder: the one picked in the dialog (saved with the form), else the saved one by its name.
+  let choosing = $state(false)
+  let picked = $state<{ folder: { id: string; name: string } | null } | null>(null)
+  const savedFolder = $derived(data.knowledge.driveFolderId === null ? null : { id: data.knowledge.driveFolderId, name: (data.folder?.ok && data.folder.value.folder?.name) || data.knowledge.driveFolderId })
+  const folder = $derived(picked ? picked.folder : savedFolder)
 
   // These forms show what is saved. The default empties a form after saving, so a saved folder looked gone
   // and the next Save would have cleared it.
@@ -370,7 +378,21 @@
           <Checkbox id="websitePages" name="websitePages" checked={data.knowledge.websitePages} disabled={!data.admin} />
           <Label for="websitePages">{m.support_knowledge_website()}</Label>
         </div>
-        <div class="space-y-1"><Label for="driveFolderId">{m.support_knowledge_drive()}</Label><Input id="driveFolderId" name="driveFolderId" value={data.knowledge.driveFolderId ?? ''} disabled={!data.admin} /></div>
+        <div class="space-y-1"><Label>{m.support_knowledge_drive()}</Label>
+          <input type="hidden" name="driveFolderId" value={folder?.id ?? ''} />
+          <div class="flex min-h-8 flex-wrap items-center gap-2" data-testid="support-folder">
+            <span class={['flex min-w-0 items-center gap-2 text-sm', !folder && 'text-muted-foreground']}>
+              <Folder class="size-4 shrink-0" aria-hidden="true" />
+              <span class="[overflow-wrap:anywhere]" data-testid="support-folder-name">{folder ? folder.name : m.support_folder_none()}</span>
+            </span>
+            {#if data.admin}
+              <Button type="button" variant="outline" onclick={() => (choosing = true)} data-testid="support-folder-choose">{folder ? m.support_folder_change() : m.support_folder_choose()}</Button>
+              {#if folder}<Button type="button" variant="ghost" onclick={() => (picked = { folder: null })} data-testid="support-folder-remove">{m.support_folder_remove()}</Button>{/if}
+            {/if}
+            {#if (folder?.id ?? null) !== data.knowledge.driveFolderId}<span class="text-xs text-muted-foreground" role="status">{m.support_folder_unsaved()}</span>{/if}
+          </div>
+          {#if data.folder && !data.folder.ok && !picked}<ErrorNotice class="text-xs" error={data.folder.error.error} agent={data.folder.error.agent} attempted={m.support_folder_title()} />{/if}
+        </div>
         <div class="space-y-1">
           <Label for="wikiPages">{m.support_knowledge_wiki()}</Label>
           <Textarea id="wikiPages" name="wikiPages" rows={3} value={data.knowledge.wikiPages.join('\n')} disabled={!data.admin} />
@@ -383,5 +405,6 @@
 </PageFrame>
 
 {#if data.admin}
+  <FolderPicker bind:open={choosing} start={folder?.id ?? null} onChoose={(f) => (picked = { folder: f })} />
   <AddChatDialog bind:open={adding} bind:guide sites={data.sites} {hasKnowledge} onKnowledge={toKnowledge} />
 {/if}

@@ -22,6 +22,7 @@ let n: number
 let fed: Array<{ conversationId: string; event: VisitorEvent }>
 let mails: Array<{ by: string; mail: unknown }>
 let knowledgeChanges: number
+let browsed: Array<{ by: string; folderId: string | null }>
 let aiBroken: Partial<Record<'decision' | 'chat' | 'embedding', string>>
 
 // Refusals are the host's KernelError: the SDK test kernel binds that host (toolRefusal needs it).
@@ -37,6 +38,7 @@ beforeEach(() => {
   mails = []
   aiBroken = {}
   knowledgeChanges = 0
+  browsed = []
   const feed = createMemoryFeed()
   const deps: SupportDeps = {
     now: () => NOW,
@@ -57,6 +59,11 @@ beforeEach(() => {
       { id: 'bp-owner', title: 'Intro call', active: true, url: 'https://os.k.de/book/intro' },
       { id: 'bp-off', title: 'Old call', active: false, url: 'https://os.k.de/book/old' },
     ],
+    driveFolders: async (ctx, folderId) => {
+      browsed.push({ by: ctx.principal.id, folderId })
+      return { folder: null, path: [], folders: [{ id: 'f1', name: 'Customer answers' }] }
+    },
+    ownerOpensFolder: async (id) => id !== 'private-of-ben',
     senders: async () => [{ address: 'help@k.de', displayName: 'K Support', isDefault: false }],
     sendMail: async (ctx, mail) => void mails.push({ by: ctx.principal.id, mail }),
     aiReadiness: () => memoryAiReadiness(aiBroken).check(['decision', 'chat', 'embedding']),
@@ -314,6 +321,19 @@ describe('rules and knowledge', () => {
       wikiPages: ['faq', 'pricing'],
     })
     expect(knowledgeChanges).toBe(1)
+  })
+
+  it('a folder the owner cannot open is refused, and nothing changes', async () => {
+    await refused(run('support.knowledge_sources_set', ADA, { websitePages: false, driveFolderId: 'private-of-ben', wikiPages: [] }), 'invalid_input', /owner can’t open/)
+    expect((await run('support.knowledge_sources_get', ADA, {})).driveFolderId).toBeNull()
+    expect(knowledgeChanges).toBe(0)
+  })
+
+  it('drive_folders: browses as the person asking, from the top by default, admins only', async () => {
+    expect(await run('support.drive_folders', ADA, {})).toEqual({ folder: null, path: [], folders: [{ id: 'f1', name: 'Customer answers' }] })
+    await run('support.drive_folders', ADA, { folderId: 'f1' })
+    expect(browsed).toEqual([{ by: 'ada', folderId: null }, { by: 'ada', folderId: 'f1' }])
+    expect(tools.get('support.drive_folders')!.permission.roles).toEqual(['admin'])
   })
 })
 

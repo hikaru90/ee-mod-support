@@ -42,6 +42,7 @@ export const SUPPORT_TOOL_NAMES = [
   'support.rules_set',
   'support.reply_by_email',
   'support.booking_pages',
+  'support.drive_folders',
   'support.reply_senders',
   'support.ai_readiness',
 ] as const
