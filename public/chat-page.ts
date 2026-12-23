@@ -66,10 +66,11 @@ export function renderChatPage({ site, parents, locale, retentionMonths, nonce }
     greeting: s.greeting,
     suggested: s.suggestedQuestions,
   }
-  // Inside an eigenEnterprise instance the chat is black and white like the app (owner 2026-12-23), unless the
-  // customers channel sets its own accent.
-  const appLook = site.kind === 'instances' && !accent
-    ? ':root{--accent:#18181b}@media (prefers-color-scheme:dark){:root{--accent:#f4f4f5;--on-accent:#18181b}}'
+  // Inside an eigenEnterprise instance the chat is part of the app (owner 2026-12-23): its own look (APP_CSS),
+  // black and white unless the customers channel sets its own accent.
+  const app = site.kind === 'instances'
+  const appLook = app
+    ? APP_CSS + (bg ? '' : 'html,body{background:none}') + (accent ? '' : ':root{--accent:#18181b}:root[data-theme=dark]{--accent:#d0d8e1;--on-accent:#1d2833}')
     : ''
   // Colours are checked #hex above; null = the neutral scheme (light/dark by prefers-color-scheme).
   const vars = [
@@ -89,7 +90,6 @@ export function renderChatPage({ site, parents, locale, retentionMonths, nonce }
 <style nonce="${nonce}">
 :root{--accent:#2f5d50;--on-accent:#fff;--bg:#ffffff;--fg:#1d1d1f;--muted:#6b6b70;--line:#e4e4e7;--bubble:#f2f2f4;--radius:16px;color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root{--bg:#18181b;--fg:#f4f4f5;--muted:#a1a1aa;--line:#2e2e33;--bubble:#26262b}}
-${appLook}
 :root{${vars}}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
@@ -121,28 +121,88 @@ textarea,input{flex:1;min-width:0;font:inherit;color:var(--fg);background:var(--
 .send:disabled{opacity:.5;cursor:default}
 [hidden]{display:none!important}
 @media (max-width:420px){.msg{max-width:92%}header{padding:10px 12px}#log{padding:12px}}
+${appLook}
 </style>
 </head>
-<body>
+<body${app ? ' class="app"' : ''}>
 <header>
   <img id="avatar" alt="" hidden>
   <h1 id="title"></h1>
   <button class="icon" id="close" type="button" hidden>&times;</button>
 </header>
 <main id="log" aria-live="polite"></main>
-<div id="typing" aria-live="polite"></div>
+<div id="typing" aria-live="polite"></div>${app ? '<p id="fine" hidden></p>' : ''}
 <div class="bar">
   <button class="link" id="person" type="button" hidden></button>
   <button class="link" id="email-open" type="button" hidden></button>
 </div>
 <p class="consent" id="email-consent" hidden></p>
 <form id="email-form" hidden><input id="email" type="email" autocomplete="email" required><button class="send" type="submit" id="email-save"></button></form>
-<form id="composer"><textarea id="text" rows="1" maxlength="4000" required></textarea><button class="send" type="submit" id="send"></button></form>
+<form id="composer"><textarea id="text" rows="1" maxlength="4000" required></textarea><button class="send" type="submit" id="send">${app ? SEND_ICON : ''}</button></form>
 <script type="application/json" id="cfg">${scriptJson(config)}</script>
 <script nonce="${nonce}">${PAGE_SCRIPT}</script>
 </body>
 </html>`
 }
+
+const SEND_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3.5M3.75 7.5 8 3.25l4.25 4.25"/></svg>'
+
+/**
+ * The chat inside an instance. The widget's panel is the ground (this page is see-through) and draws the
+ * close button; the message line is exactly 60px high, because the launcher slides into it first
+ * (client/widget.js BAR). Theme: the app's, by postMessage, not the system's.
+ */
+const APP_CSS = `:root{--bg:#fff;--fg:#1d1d1f;--muted:#6b6b70;--line:rgba(0,0,0,.1);--bubble:rgba(0,0,0,.05);--field:#fff;color-scheme:light}
+:root[data-theme=dark]{--bg:#242f3b;--fg:#e1e5ea;--muted:#a5abb4;--line:rgba(255,255,255,.12);--bubble:rgba(255,255,255,.08);--field:#2b3742;color-scheme:dark}
+.app{font:14px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.app header{height:52px;flex:none;padding:0 52px 0 18px;border:0}
+.app header h1{font-size:14px}
+.app #close{display:none}
+.app #log{padding:8px 18px 12px;gap:14px;overscroll-behavior:contain}
+.app #log>:first-child{margin-top:auto}
+.app .msg{max-width:100%;padding:0}
+.app .msg.visitor{max-width:82%;padding:8px 14px;border-radius:18px;background:var(--bubble);color:var(--fg)}
+.app .msg.bot,.app .msg.person{background:none}
+.app .hello{font-size:22px;line-height:1.25;font-weight:600;letter-spacing:-.015em;text-wrap:balance}
+.app .msg.bot>.who{display:none}
+.app .chips{flex-direction:column;gap:0;margin:0 -10px}
+.app .chip{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:40px;padding:8px 10px;border:0;border-radius:11px;font-size:14px;text-align:left}
+.app .chip::after{content:"";flex:none;width:6px;height:6px;margin-right:3px;border:solid var(--muted);border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
+.app .chip:hover{background:var(--bubble)}
+.app .note{font-size:12px}
+.app #fine{margin:0;padding:2px 18px 8px;font-size:11.5px;line-height:1.45;color:var(--muted)}
+.app #typing{display:flex;align-items:center;gap:5px;height:18px;min-height:0;padding:0 18px;font-size:0}
+.app #typing:empty{display:none}
+.app #typing::before,.app #typing::after,.app #typing i{content:"";width:6px;height:6px;border-radius:50%;background:var(--muted);animation:dot 1.2s infinite}
+.app #typing i{animation-delay:.15s;order:1}.app #typing::after{animation-delay:.3s;order:2}
+.app .bar{padding:4px 18px 6px;gap:14px}
+.app .bar:not(:has(>:not([hidden]))){display:none}
+.app .link{color:var(--muted);font-size:12.5px;text-underline-offset:3px}
+.app .link:hover{color:var(--fg)}
+.app .consent{padding:0 18px 6px}
+.app form{position:relative;flex:none;padding:8px;border:0}
+.app textarea,.app input{height:44px;max-height:132px;padding:11px 48px 11px 16px;border:0;border-radius:22px;background:var(--field);box-shadow:0 0 0 .5px var(--line),0 1px 3px rgba(0,0,0,.06);line-height:22px;outline-offset:0}
+.app textarea:focus-visible,.app input:focus-visible{outline:0;box-shadow:0 0 0 1px color-mix(in srgb,var(--fg) 18%,transparent),0 1px 3px rgba(0,0,0,.06)}
+.app textarea::placeholder,.app input::placeholder{color:var(--muted)}
+.app .send{border-radius:16px;height:32px}
+.app #email-form .send{position:absolute;right:14px;top:14px;padding:0 12px;font-size:13px}
+.app #email{padding-right:92px}
+.app #send{position:absolute;right:14px;bottom:14px;width:32px;padding:0;transition:opacity .15s}
+.app #send svg{display:block;width:16px;height:16px;margin:auto;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.app #text:placeholder-shown+#send{opacity:.3}
+@media (pointer:coarse){.app textarea,.app input{font-size:16px}}
+@keyframes dot{0%,60%,100%{opacity:.25}30%{opacity:.9}}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}}
+@media (prefers-reduced-motion:no-preference){
+.app .msg,.app .note{animation:rise .3s cubic-bezier(.2,.9,.25,1) both}
+:root[data-opening] .app header{animation:rise .35s .3s both}
+:root[data-opening] .app #fine{animation:rise .35s .22s both}
+:root[data-opening] .app .chip{animation:rise .4s .3s cubic-bezier(.2,.9,.25,1) both}
+:root[data-opening] .app .chip:nth-last-child(2){animation-delay:.35s}
+:root[data-opening] .app .chip:nth-last-child(3){animation-delay:.4s}
+:root[data-opening] .app .msg{animation:rise .4s .24s cubic-bezier(.2,.9,.25,1) both}
+}
+`
 
 /**
  * The page's script. Plain ES2020, no imports. Only textContent/setAttribute on elements it creates;
@@ -174,7 +234,8 @@ let privacyShown = false
 $('title').textContent = cfg.botName
 if (cfg.botAvatarUrl) { $('avatar').src = cfg.botAvatarUrl; $('avatar').hidden = false }
 $('close').setAttribute('aria-label', S.visitor_close)
-$('send').textContent = S.visitor_send
+if (cfg.instances) $('send').setAttribute('aria-label', S.visitor_send)
+else $('send').textContent = S.visitor_send
 $('text').placeholder = S.visitor_placeholder
 $('text').setAttribute('aria-label', S.visitor_placeholder)
 $('person').textContent = S.visitor_talk_to_person
@@ -214,13 +275,21 @@ function addMessage(m) {
   }
   log.appendChild(box)
   scroll()
+  return box
 }
 function showIntro(hasMessages) {
-  if (cfg.greeting) addMessage({ author: 'bot', text: cfg.greeting, sources: [] })
+  const hello = cfg.greeting ? addMessage({ author: 'bot', text: cfg.greeting, sources: [] }) : null
   if (hasMessages) return
-  const p = el('div', 'privacy', S.visitor_privacy)
-  p.id = 'privacy'
-  log.appendChild(p)
+  if (cfg.instances) {
+    // The greeting is the screen's headline until the first message; the privacy note sits on the message line.
+    if (hello) hello.classList.add('hello')
+    $('fine').textContent = S.visitor_privacy
+    $('fine').hidden = false
+  } else {
+    const p = el('div', 'privacy', S.visitor_privacy)
+    p.id = 'privacy'
+    log.appendChild(p)
+  }
   privacyShown = true
   if (cfg.suggested && cfg.suggested.length) {
     const chips = el('div', 'chips')
@@ -293,12 +362,13 @@ async function send(text) {
     const body = { text, language: navigator.language || null }
     if (cfg.instances) body.person = person
     const data = await api('/api/messages', body)
-    if (privacyShown) { const p = $('privacy'); if (p) p.remove(); const c = $('chips'); if (c) c.remove(); privacyShown = false }
+    if (privacyShown) { const p = $('privacy'); if (p) p.remove(); const c = $('chips'); if (c) c.remove(); if (cfg.instances) { $('fine').hidden = true; for (const h of document.querySelectorAll('.hello')) h.classList.remove('hello') } privacyShown = false }
     addMessage(data.message)
     conversation = data.conversation
     canTalk = data.canTalkToPerson
     refreshBar()
     $('text').value = ''
+    fit()
     if (!streaming) stream()
   } catch (err) { failed(err) } finally { $('send').disabled = false }
 }
@@ -340,7 +410,7 @@ async function stream() {
 function on(e) {
   switch (e.type) {
     case 'message': $('typing').textContent = ''; addMessage(e); return
-    case 'typing': $('typing').textContent = e.on ? S.visitor_typing : ''; return
+    case 'typing': $('typing').textContent = e.on ? S.visitor_typing : ''; if (e.on && cfg.instances) $('typing').appendChild(document.createElement('i')); return
     case 'person_joined': note(fill(S.visitor_joined, 'name', e.name)); return
     case 'person_left': note(S.visitor_left); return
     case 'ask_email': showEmailForm(false); return
@@ -354,6 +424,14 @@ function on(e) {
   }
 }
 
+// Inside an instance the message line grows with its text (up to six lines).
+function fit() {
+  if (!cfg.instances) return
+  const t = $('text')
+  t.style.height = ''
+  t.style.height = Math.min(132, Math.max(44, t.scrollHeight)) + 'px'
+}
+$('text').addEventListener('input', fit)
 $('composer').addEventListener('submit', (ev) => { ev.preventDefault(); send($('text').value) })
 $('text').addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); send($('text').value) } })
 $('person').addEventListener('click', async () => {
@@ -371,6 +449,7 @@ $('email-form').addEventListener('submit', async (ev) => {
     refreshBar()
   } catch (err) { failed(err) }
 })
+window.addEventListener('keydown', (ev) => { if (cfg.instances && ev.key === 'Escape' && parentOrigin) window.parent.postMessage({ type: 'ee-support:close' }, parentOrigin) })
 $('close').addEventListener('click', () => { if (parentOrigin) window.parent.postMessage({ type: 'ee-support:close' }, parentOrigin) })
 
 // Framed by the widget: ask the page who is chatting (postMessage, never the URL). Only the direct
@@ -387,7 +466,14 @@ if (window.parent === window) {
   window.addEventListener('message', (ev) => {
     if (ev.source !== window.parent || cfg.parents.indexOf(ev.origin) < 0) return
     const d = ev.data
-    if (!d || d.type !== 'ee-support:visitor') return
+    if (!d) return
+    if (cfg.instances) {
+      const root = document.documentElement
+      if (d.type === 'ee-support:theme') root.dataset.theme = d.theme === 'dark' ? 'dark' : 'light'
+      else if (d.type === 'ee-support:opening') { delete root.dataset.opening; void root.offsetWidth; root.dataset.opening = '' }
+      else if (d.type === 'ee-support:shown') { delete root.dataset.opening; if (d.focus) $('text').focus() }
+    }
+    if (d.type !== 'ee-support:visitor') return
     if (cfg.instances) {
       pass = str(d.pass, 8192)
       if (!pass) { console.error('support chat: the embedding instance sent no pass'); return }

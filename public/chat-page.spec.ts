@@ -41,4 +41,16 @@ describe('chat page', () => {
     expect(page('instances', '#abcdef')).toContain('--accent:#abcdef;')
     expect(page('website', null)).not.toContain(':root{--accent:#18181b}')
   })
+
+  it('only the chat inside an instance has the app look: see-through, themed by the app, its own message line', () => {
+    const page = (s: ReturnType<typeof site>) => renderChatPage({ site: s, parents: ['https://k.de'], locale: 'en', retentionMonths: 12, nonce: NONCE })
+    const app = page(instancesSite('i'))
+    expect(app).toContain('<body class="app">')
+    expect(app).toContain('html,body{background:none}')
+    expect(app).toContain('id="fine"')
+    const web = page(site('s'))
+    expect(web).toContain('<body>')
+    expect(web).not.toContain('.app ')
+    expect(web).not.toContain('id="fine"')
+  })
 })
