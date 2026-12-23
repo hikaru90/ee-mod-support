@@ -63,18 +63,18 @@
   root.appendChild(frameBox)
   root.appendChild(button)
 
-  // In an instance the launcher is a small speech bubble of smoked glass, no disc and no brand colour
+  // In an instance the launcher is a small speech bubble of white glass, no disc and no brand colour
   // (owner 2026-12-23): a soft shadow, the glass (blurs the page behind it), then its rim and three dots.
-  var SHAPE = 'M12 1H36C44 1 47 4 47 12V22C47 30 44 33 36 33H16L11 38Q9.6 39.2 9.6 37.4V32.8C3.6 32 1 29 1 22V12C1 4 4 1 12 1Z'
+  var SHAPE = 'M36 1H12C4 1 1 4 1 12V22C1 30 4 33 12 33H32L37 38Q38.4 39.2 38.4 37.4V32.8C44.4 32 47 29 47 22V12C47 4 44 1 36 1Z'
   var GLASS_CSS =
     '.launcher{width:48px;height:48px;border-radius:14px;background:none;box-shadow:none;touch-action:none}' +
     '.launcher:focus-visible{outline-color:#71717a;outline-offset:0}' +
     '.launcher svg,.glass{position:absolute;left:0;top:4px;width:48px;height:40px;overflow:visible}' +
-    '.launcher .shadow{top:7px;fill:#000;opacity:.28;filter:blur(5px)}' +
-    '.glass{clip-path:path("' + SHAPE + '");background:linear-gradient(160deg,rgba(24,24,27,.78),rgba(24,24,27,.56));-webkit-backdrop-filter:blur(7px) saturate(1.5);backdrop-filter:blur(7px) saturate(1.5);transition:background-color .15s}' +
-    '.launcher:hover .glass{background-color:rgba(24,24,27,.35)}' +
+    '.launcher .shadow{top:7px;fill:#000;opacity:.24;filter:blur(5px)}' +
+    '.glass{clip-path:path("' + SHAPE + '");background:linear-gradient(160deg,rgba(255,255,255,.92),rgba(255,255,255,.7));-webkit-backdrop-filter:blur(7px) saturate(1.5);backdrop-filter:blur(7px) saturate(1.5);transition:background-color .15s}' +
+    '.launcher:hover .glass{background-color:rgba(255,255,255,.6)}' +
     '.launcher .rim{fill:none;stroke:url(#ee-rim);stroke-width:1}' +
-    '.launcher .rim circle{fill:#f4f4f5;stroke:none}' +
+    '.launcher .rim circle{fill:#27272a;stroke:none}' +
     '.panel{bottom:80px}' +
     '@media (prefers-color-scheme:dark){.panel{background:#18181b}}' +
     '.dragging,.dragging .grip{cursor:grabbing}'
@@ -98,8 +98,8 @@
     button.appendChild(glass)
     svg(button, { viewBox: '0 0 48 40', class: 'rim' }, [
       ['linearGradient', { id: 'ee-rim', x1: 0, y1: 0, x2: 0.4, y2: 1 }, [
-        ['stop', { offset: 0, 'stop-color': '#fff', 'stop-opacity': 0.55 }],
-        ['stop', { offset: 1, 'stop-color': '#fff', 'stop-opacity': 0.18 }],
+        ['stop', { offset: 0, 'stop-color': '#18181b', 'stop-opacity': 0.1 }],
+        ['stop', { offset: 1, 'stop-color': '#18181b', 'stop-opacity': 0.24 }],
       ]],
       ['path', { d: SHAPE }],
       ['circle', { cx: 14.5, cy: 17, r: 3.2 }],
