@@ -4,6 +4,11 @@
  * An eigenEnterprise instance gives the pass Cloud signed for it and the signed-in person instead, and
  * no site (the pass goes to the support instance's one customers channel, plan/phase-support-channels.md §3):
  *   … data-pass="<pass>" data-name="<name>" data-email="<email>" …
+ * In an instance (data-pass) the launcher and the open chat's header can be dragged anywhere; the place is
+ * remembered per browser. With data-launcher="menu" the page has its own entry for phones (below 768px):
+ * no launcher is drawn there and the chat fills the screen. The page and the widget talk by window events:
+ *   ee-support:available  widget → page: the chat can be opened now (never sent when the look was refused)
+ *   ee-support:open       page → widget: open the chat
  * Draws a launcher in a shadow root (the page's CSS can't reach it) and opens the chat in an iframe
  * served by the instance (the page's JS can't read it). The pass rides in the frame's and the look's
  * URL (the server checks it to know who may frame the chat; it is a signed statement, not a secret);
@@ -19,6 +24,8 @@
   if (!site && !pass) throw new Error('support widget: the script tag needs data-site="site_…" (or, from an eigenEnterprise instance, data-pass)')
   var name = script.getAttribute('data-name') || null
   var email = script.getAttribute('data-email') || null
+  var movable = !!pass
+  var menuOnPhones = script.getAttribute('data-launcher') === 'menu'
   var instance = new URL(script.src).origin
   var base = instance + '/pub/support'
   var params = []
@@ -34,6 +41,8 @@
     sparkle: 'M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2z',
   }
   var HEX = /^#[0-9a-fA-F]{3,8}$/
+  /** Where the chat fills the screen: small phones; with the page's own entry, everywhere its menu is a drawer. */
+  var FULL = menuOnPhones ? '(max-width:767.98px)' : '(max-width:480px)'
 
   var host = document.createElement('div')
   host.setAttribute('data-ee-support', '')
@@ -41,12 +50,15 @@
   var style = document.createElement('style')
   var button = document.createElement('button')
   var frameBox = document.createElement('div')
+  var grip = document.createElement('div')
   var frame = null
   button.type = 'button'
   button.className = 'launcher'
   button.setAttribute('aria-expanded', 'false')
   frameBox.className = 'panel'
   frameBox.hidden = true
+  grip.className = 'grip'
+  if (movable) frameBox.appendChild(grip)
   root.appendChild(style)
   root.appendChild(frameBox)
   root.appendChild(button)
@@ -55,15 +67,20 @@
     var accent = look.accentColor && HEX.test(look.accentColor) ? look.accentColor : '#2f5d50'
     var radius = Math.max(0, Math.min(32, Number(look.radius) || 16))
     var side = look.position === 'bottom-left' ? 'left' : 'right'
+    var bg = look.backgroundColor && HEX.test(look.backgroundColor) ? look.backgroundColor : null
     style.textContent =
       ':host{all:initial}' +
       '.launcher{position:fixed;bottom:20px;' + side + ':20px;z-index:2147483646;width:56px;height:56px;border-radius:50%;border:0;cursor:pointer;background:' + accent + ';color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 20px rgba(0,0,0,.2)}' +
       '.launcher:focus-visible{outline:3px solid ' + accent + ';outline-offset:3px}' +
       '.launcher svg{width:26px;height:26px;fill:currentColor}' +
-      '.panel{position:fixed;bottom:88px;' + side + ':20px;z-index:2147483647;width:380px;height:min(600px,calc(100vh - 110px));border-radius:' + radius + 'px;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.25);background:#fff}' +
+      '.panel{position:fixed;bottom:88px;' + side + ':20px;z-index:2147483647;box-sizing:border-box;width:380px;height:min(600px,calc(100vh - 110px));border-radius:' + radius + 'px;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.25);background:' + (bg || '#fff') + '}' +
+      (bg ? '' : '@media (prefers-color-scheme:dark){.panel{background:#18181b}}') +
       '.panel[hidden]{display:none}' +
       '.panel iframe{border:0;width:100%;height:100%;display:block}' +
-      '@media (max-width:480px){.panel{left:0;right:0;bottom:0;width:100%;height:100%;border-radius:0}}'
+      // Over the chat page's header (public/chat-page.ts), left of its close button.
+      '.grip{position:absolute;top:0;left:0;right:52px;height:52px;cursor:grab;touch-action:none}' +
+      (movable ? '.launcher{touch-action:none}.dragging,.dragging .grip{cursor:grabbing}' : '') +
+      '@media ' + FULL + '{.panel{left:0!important;right:0!important;top:0!important;bottom:0!important;width:100%!important;height:100%!important;border-radius:0;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}.grip{display:none}' + (menuOnPhones ? '.launcher{display:none}' : '') + '}'
     var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
     svg.setAttribute('viewBox', '0 0 24 24')
     svg.setAttribute('aria-hidden', 'true')
@@ -75,6 +92,132 @@
     button.setAttribute('aria-label', String(look.botName || 'Chat'))
   }
 
+  // Dragging. A place is the distance to the nearest window edges ({ h: 'left'|'right', x, v: 'top'|'bottom', y }),
+  // so it stays in its corner when the window changes size; null = the look's corner / next to the launcher.
+  var KEY = 'ee-support:place'
+  var SIZE = 56
+  var GAP = 12
+  var EDGE = 8
+  var place = { launcher: null, panel: null }
+  function clamp(n, max) {
+    return Math.max(EDGE, Math.min(n, Math.max(EDGE, max - EDGE)))
+  }
+  function validPlace(p) {
+    return p && (p.h === 'left' || p.h === 'right') && (p.v === 'top' || p.v === 'bottom') && isFinite(p.x) && isFinite(p.y) ? p : null
+  }
+  function toPlace(left, top, w, h) {
+    var right = window.innerWidth - left - w
+    var bottom = window.innerHeight - top - h
+    return { h: left <= right ? 'left' : 'right', x: Math.min(left, right), v: top <= bottom ? 'top' : 'bottom', y: Math.min(top, bottom) }
+  }
+  function toPoint(p, w, h) {
+    return {
+      left: clamp(p.h === 'left' ? p.x : window.innerWidth - p.x - w, window.innerWidth - w),
+      top: clamp(p.v === 'top' ? p.y : window.innerHeight - p.y - h, window.innerHeight - h),
+    }
+  }
+  function put(node, left, top) {
+    node.style.left = left + 'px'
+    node.style.top = top + 'px'
+    node.style.right = node.style.bottom = 'auto'
+  }
+  /** Above the launcher, else below it, else beside it: wherever the chat has room without covering it. */
+  function besideLauncher(b) {
+    var W = window.innerWidth
+    var H = window.innerHeight
+    var above = b.top - GAP - EDGE
+    var below = H - b.top - SIZE - GAP - EDGE
+    if (Math.max(above, below) >= 420) {
+      var h = Math.min(600, Math.max(above, below))
+      return { left: clamp(b.left + SIZE / 2 > W / 2 ? b.left + SIZE - 380 : b.left, W - 380), top: above >= below ? b.top - GAP - h : b.top + SIZE + GAP, width: 380, height: h }
+    }
+    var toLeft = b.left - GAP - EDGE
+    var toRight = W - b.left - SIZE - GAP - EDGE
+    var w = Math.min(380, Math.max(toLeft, toRight))
+    var full = Math.min(600, H - 2 * EDGE)
+    return { left: toLeft >= toRight ? b.left - GAP - w : b.left + SIZE + GAP, top: clamp(b.top + SIZE / 2 - full / 2, H - full), width: w, height: full }
+  }
+  function layout() {
+    if (!movable) return
+    if (place.launcher) {
+      var b = toPoint(place.launcher, SIZE, SIZE)
+      put(button, b.left, b.top)
+      var p = besideLauncher(b)
+      frameBox.style.width = p.width + 'px'
+      frameBox.style.height = p.height + 'px'
+      put(frameBox, p.left, p.top)
+    }
+    if (place.panel && !frameBox.hidden) {
+      frameBox.style.width = frameBox.style.height = ''
+      var at = toPoint(place.panel, frameBox.offsetWidth, frameBox.offsetHeight)
+      put(frameBox, at.left, at.top)
+    }
+  }
+  /** Drags `node` by `handle`; below 5px it stays a click. `moved` stores the new place. */
+  function draggable(handle, node, moved) {
+    var from = null
+    var dragged = false
+    // No text selection while dragging: the next drag would start on the selection and become the browser's own.
+    handle.addEventListener('mousedown', function (ev) {
+      ev.preventDefault()
+    })
+    handle.addEventListener('dragstart', function (ev) {
+      ev.preventDefault()
+    })
+    handle.addEventListener('pointerdown', function (ev) {
+      if (ev.button !== 0) return
+      var r = node.getBoundingClientRect()
+      from = { x: ev.clientX, y: ev.clientY, left: r.left, top: r.top, w: r.width, h: r.height }
+      dragged = false
+      handle.setPointerCapture(ev.pointerId)
+    })
+    handle.addEventListener('pointermove', function (ev) {
+      if (!from) return
+      var dx = ev.clientX - from.x
+      var dy = ev.clientY - from.y
+      if (!dragged && Math.abs(dx) + Math.abs(dy) < 5) return
+      dragged = true
+      node.classList.add('dragging')
+      moved(toPlace(clamp(from.left + dx, window.innerWidth - from.w), clamp(from.top + dy, window.innerHeight - from.h), from.w, from.h))
+      layout()
+    })
+    function end() {
+      if (!from) return
+      from = null
+      node.classList.remove('dragging')
+      if (!dragged) return
+      try {
+        localStorage.setItem(KEY, JSON.stringify(place))
+      } catch (e) {
+        console.error('support widget: the place is kept for this page view only', e)
+      }
+    }
+    handle.addEventListener('pointerup', end)
+    handle.addEventListener('pointercancel', end)
+    // The click that ends a drag is not a press of the launcher.
+    handle.addEventListener('click', function (ev) {
+      if (!dragged) return
+      dragged = false
+      ev.stopImmediatePropagation()
+    })
+  }
+  if (movable) {
+    try {
+      var kept = JSON.parse(localStorage.getItem(KEY) || 'null')
+      if (kept) place = { launcher: validPlace(kept.launcher), panel: validPlace(kept.panel) }
+    } catch (e) {
+      console.error('support widget: the remembered place could not be read', e)
+    }
+    // Moving the launcher takes the chat along; moving the chat leaves the launcher where it is.
+    draggable(button, button, function (p) {
+      place = { launcher: p, panel: null }
+    })
+    draggable(grip, frameBox, function (p) {
+      place.panel = p
+    })
+    window.addEventListener('resize', layout)
+  }
+
   function open() {
     if (!frame) {
       frame = document.createElement('iframe')
@@ -82,9 +225,10 @@
       frame.src = base + '/chat' + qs + '&lang=' + encodeURIComponent(lang)
       frame.title = button.getAttribute('aria-label') || 'Chat'
       frame.setAttribute('allow', 'clipboard-write')
-      frameBox.appendChild(frame)
+      frameBox.insertBefore(frame, frameBox.firstChild)
     }
     frameBox.hidden = false
+    layout()
     button.setAttribute('aria-expanded', 'true')
   }
   function close() {
@@ -114,6 +258,9 @@
     .then(function (look) {
       draw(look)
       ;(document.body || document.documentElement).appendChild(host)
+      layout()
+      window.addEventListener('ee-support:open', open)
+      window.dispatchEvent(new CustomEvent('ee-support:available'))
     })
     .catch(function (err) {
       console.error(err)
