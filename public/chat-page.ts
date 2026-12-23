@@ -66,6 +66,11 @@ export function renderChatPage({ site, parents, locale, retentionMonths, nonce }
     greeting: s.greeting,
     suggested: s.suggestedQuestions,
   }
+  // Inside an eigenEnterprise instance the chat is black and white like the app (owner 2026-12-23), unless the
+  // customers channel sets its own accent.
+  const appLook = site.kind === 'instances' && !accent
+    ? ':root{--accent:#18181b}@media (prefers-color-scheme:dark){:root{--accent:#f4f4f5;--on-accent:#18181b}}'
+    : ''
   // Colours are checked #hex above; null = the neutral scheme (light/dark by prefers-color-scheme).
   const vars = [
     accent ? `--accent:${accent};` : '',
@@ -82,8 +87,9 @@ export function renderChatPage({ site, parents, locale, retentionMonths, nonce }
 <meta name="referrer" content="no-referrer">
 <title>${escapeHtml(s.botName)}</title>
 <style nonce="${nonce}">
-:root{--accent:#2f5d50;--bg:#ffffff;--fg:#1d1d1f;--muted:#6b6b70;--line:#e4e4e7;--bubble:#f2f2f4;--radius:16px;color-scheme:light dark}
+:root{--accent:#2f5d50;--on-accent:#fff;--bg:#ffffff;--fg:#1d1d1f;--muted:#6b6b70;--line:#e4e4e7;--bubble:#f2f2f4;--radius:16px;color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root{--bg:#18181b;--fg:#f4f4f5;--muted:#a1a1aa;--line:#2e2e33;--bubble:#26262b}}
+${appLook}
 :root{${vars}}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
@@ -97,7 +103,7 @@ button{font:inherit;cursor:pointer}
 #log{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:8px}
 .msg{max-width:85%;padding:8px 12px;border-radius:var(--radius);white-space:pre-wrap;overflow-wrap:anywhere}
 .msg.bot,.msg.person{align-self:flex-start;background:var(--bubble)}
-.msg.visitor{align-self:flex-end;background:var(--accent);color:#fff}
+.msg.visitor{align-self:flex-end;background:var(--accent);color:var(--on-accent)}
 .who{display:block;font-size:12px;color:var(--muted);margin-bottom:2px}
 .sources{margin-top:6px;font-size:13px;display:flex;flex-direction:column;gap:2px}
 .sources a{color:inherit}
@@ -111,7 +117,7 @@ button{font:inherit;cursor:pointer}
 .link{border:0;background:none;color:var(--accent);padding:2px 0;font-size:13px;text-decoration:underline}
 form{display:flex;gap:8px;padding:10px 14px 14px;border-top:1px solid var(--line)}
 textarea,input{flex:1;min-width:0;font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:calc(var(--radius) / 1.5);padding:8px 10px;resize:none}
-.send{border:0;background:var(--accent);color:#fff;padding:8px 14px;border-radius:calc(var(--radius) / 1.5)}
+.send{border:0;background:var(--accent);color:var(--on-accent);padding:8px 14px;border-radius:calc(var(--radius) / 1.5)}
 .send:disabled{opacity:.5;cursor:default}
 [hidden]{display:none!important}
 @media (max-width:420px){.msg{max-width:92%}header{padding:10px 12px}#log{padding:12px}}

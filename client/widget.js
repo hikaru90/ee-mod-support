@@ -63,39 +63,77 @@
   root.appendChild(frameBox)
   root.appendChild(button)
 
+  // In an instance the launcher is a small speech bubble of smoked glass, no disc and no brand colour
+  // (owner 2026-12-23): a soft shadow, the glass (blurs the page behind it), then its rim and three dots.
+  var SHAPE = 'M12 1H36C44 1 47 4 47 12V22C47 30 44 33 36 33H16L11 38Q9.6 39.2 9.6 37.4V32.8C3.6 32 1 29 1 22V12C1 4 4 1 12 1Z'
+  var GLASS_CSS =
+    '.launcher{width:48px;height:48px;border-radius:14px;background:none;box-shadow:none;touch-action:none}' +
+    '.launcher:focus-visible{outline-color:#71717a;outline-offset:0}' +
+    '.launcher svg,.glass{position:absolute;left:0;top:4px;width:48px;height:40px;overflow:visible}' +
+    '.launcher .shadow{top:7px;fill:#000;opacity:.28;filter:blur(5px)}' +
+    '.glass{clip-path:path("' + SHAPE + '");background:linear-gradient(160deg,rgba(24,24,27,.78),rgba(24,24,27,.56));-webkit-backdrop-filter:blur(7px) saturate(1.5);backdrop-filter:blur(7px) saturate(1.5);transition:background-color .15s}' +
+    '.launcher:hover .glass{background-color:rgba(24,24,27,.35)}' +
+    '.launcher .rim{fill:none;stroke:url(#ee-rim);stroke-width:1}' +
+    '.launcher .rim circle{fill:#f4f4f5;stroke:none}' +
+    '.panel{bottom:80px}' +
+    '@media (prefers-color-scheme:dark){.panel{background:#18181b}}' +
+    '.dragging,.dragging .grip{cursor:grabbing}'
+  function svg(parent, attrs, children) {
+    var NS = 'http://www.w3.org/2000/svg'
+    function make(tag, a, kids) {
+      var n = document.createElementNS(NS, tag)
+      for (var k in a) n.setAttribute(k, a[k])
+      ;(kids || []).forEach(function (c) {
+        n.appendChild(make(c[0], c[1], c[2]))
+      })
+      return n
+    }
+    attrs['aria-hidden'] = 'true'
+    parent.appendChild(make('svg', attrs, children))
+  }
+  function glassBubble() {
+    svg(button, { viewBox: '0 0 48 40', class: 'shadow' }, [['path', { d: SHAPE }]])
+    var glass = document.createElement('div')
+    glass.className = 'glass'
+    button.appendChild(glass)
+    svg(button, { viewBox: '0 0 48 40', class: 'rim' }, [
+      ['linearGradient', { id: 'ee-rim', x1: 0, y1: 0, x2: 0.4, y2: 1 }, [
+        ['stop', { offset: 0, 'stop-color': '#fff', 'stop-opacity': 0.55 }],
+        ['stop', { offset: 1, 'stop-color': '#fff', 'stop-opacity': 0.18 }],
+      ]],
+      ['path', { d: SHAPE }],
+      ['circle', { cx: 14.5, cy: 17, r: 3.2 }],
+      ['circle', { cx: 24, cy: 17, r: 3.2 }],
+      ['circle', { cx: 33.5, cy: 17, r: 3.2 }],
+    ])
+  }
+
   function draw(look) {
     var accent = look.accentColor && HEX.test(look.accentColor) ? look.accentColor : '#2f5d50'
     var radius = Math.max(0, Math.min(32, Number(look.radius) || 16))
     var side = look.position === 'bottom-left' ? 'left' : 'right'
-    var bg = look.backgroundColor && HEX.test(look.backgroundColor) ? look.backgroundColor : null
     style.textContent =
       ':host{all:initial}' +
       '.launcher{position:fixed;bottom:20px;' + side + ':20px;z-index:2147483646;width:56px;height:56px;border-radius:50%;border:0;cursor:pointer;background:' + accent + ';color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 20px rgba(0,0,0,.2)}' +
       '.launcher:focus-visible{outline:3px solid ' + accent + ';outline-offset:3px}' +
       '.launcher svg{width:26px;height:26px;fill:currentColor}' +
-      '.panel{position:fixed;bottom:88px;' + side + ':20px;z-index:2147483647;box-sizing:border-box;width:380px;height:min(600px,calc(100vh - 110px));border-radius:' + radius + 'px;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.25);background:' + (bg || '#fff') + '}' +
-      (bg ? '' : '@media (prefers-color-scheme:dark){.panel{background:#18181b}}') +
+      '.panel{position:fixed;bottom:88px;' + side + ':20px;z-index:2147483647;box-sizing:border-box;width:380px;height:min(600px,calc(100vh - 110px));border-radius:' + radius + 'px;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.25);background:#fff}' +
       '.panel[hidden]{display:none}' +
       '.panel iframe{border:0;width:100%;height:100%;display:block}' +
       // Over the chat page's header (public/chat-page.ts), left of its close button.
       '.grip{position:absolute;top:0;left:0;right:52px;height:52px;cursor:grab;touch-action:none}' +
-      (movable ? '.launcher{touch-action:none}.dragging,.dragging .grip{cursor:grabbing}' : '') +
+      (movable ? GLASS_CSS : '') +
       '@media ' + FULL + '{.panel{left:0!important;right:0!important;top:0!important;bottom:0!important;width:100%!important;height:100%!important;border-radius:0;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}.grip{display:none}' + (menuOnPhones ? '.launcher{display:none}' : '') + '}'
-    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-    svg.setAttribute('viewBox', '0 0 24 24')
-    svg.setAttribute('aria-hidden', 'true')
-    var path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
-    path.setAttribute('d', ICONS[look.launcherIcon] || ICONS.chat)
-    svg.appendChild(path)
     while (button.firstChild) button.removeChild(button.firstChild)
-    button.appendChild(svg)
+    if (movable) glassBubble()
+    else svg(button, { viewBox: '0 0 24 24' }, [['path', { d: ICONS[look.launcherIcon] || ICONS.chat }]])
     button.setAttribute('aria-label', String(look.botName || 'Chat'))
   }
 
   // Dragging. A place is the distance to the nearest window edges ({ h: 'left'|'right', x, v: 'top'|'bottom', y }),
   // so it stays in its corner when the window changes size; null = the look's corner / next to the launcher.
   var KEY = 'ee-support:place'
-  var SIZE = 56
+  var SIZE = 48
   var GAP = 12
   var EDGE = 8
   var place = { launcher: null, panel: null }

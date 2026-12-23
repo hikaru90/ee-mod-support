@@ -135,6 +135,8 @@ const conversationView = (c: Conversation, names: Record<string, string> = {}) =
 /** The site's colours: its own where set, else the active Brand visual set's (resolved per request, so a brand change shows at once). */
 async function lookOf(d: VisitorDeps, site: Site): Promise<Site> {
   const s = site.style
+  // The customers channel lives inside other companies' apps: neutral like the app, never our brand's colours.
+  if (site.kind === 'instances') return site
   if (s.accentColor && s.backgroundColor && s.textColor) return site
   const brand = await d.brandColors()
   if (!brand) return site

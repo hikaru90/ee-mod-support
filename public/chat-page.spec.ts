@@ -32,4 +32,13 @@ describe('chat page', () => {
     expect(html).not.toMatch(/location\.search|searchParams/)
     expect(html).toContain("d.type !== 'ee-support:visitor'")
   })
+
+  it('inside an instance the chat is black and white like the app; a channel’s own accent still wins', () => {
+    const page = (kind: 'website' | 'instances', accentColor: string | null) =>
+      renderChatPage({ site: { ...site('s'), kind, style: { ...DEFAULT_STYLE, accentColor } }, parents: ['https://k.de'], locale: 'en', retentionMonths: 12, nonce: NONCE })
+    expect(page('instances', null)).toContain(':root{--accent:#18181b}')
+    expect(page('instances', '#abcdef')).not.toContain(':root{--accent:#18181b}')
+    expect(page('instances', '#abcdef')).toContain('--accent:#abcdef;')
+    expect(page('website', null)).not.toContain(':root{--accent:#18181b}')
+  })
 })
