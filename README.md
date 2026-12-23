@@ -93,16 +93,22 @@ knowledge index refresh, on the module's tick.
   console (the site has no domain of its own) the website source fails loud: its passages are dropped,
   the Drive and wiki sources still sync, and the refresh throws naming the cause. Nothing is cited from
   the console.
-- **Reply by email** (plan §3.3): `support.reply_by_email` answers a chat in `waiting` that has a
-  visitor email, through the Email module's `email.send_mail`, called as the person replying (via module;
-  Email's permission and approval gate apply). Sent first, then stored as the person's message and
-  published to the chat, so a visitor who comes back sees it. The sender is `rules.replyFrom`, picked in
+- **Telling a person** (`pipeline/attend.ts`): a chat that needs one sends a notice (bell and devices) to
+  the person on duty, after `pickupMinutes` without an answer to the default person (the owner when none
+  is chosen), and after `pickupMinutes` again one email to the default person. On do-not-disturb or
+  outside the duty times the email goes out at once. Without any duty times the default person is always
+  on duty. It covers escalated chats, a visitor who left their email, and a visitor waiting for whoever
+  holds the chat. Recorded per ask in `person_told` (migration 0007); an email that fails is said in the bell.
+- **Reply by email** (plan §3.3): `support.reply_by_email` writes to the address the visitor left, in any
+  chat that is not closed and that nobody else holds, through the Email module's `email.send_mail`, called
+  as the person replying (via module; Email's permission and approval gate apply). Sent first, then stored
+  as the person's message and published to the visitor. The sender (`rules.replyFrom`) is picked in the
   settings from the Email module's senders (`support.reply_senders`); `support.rules_set` refuses an
   address that isn't one. The desk shows "Reply by email" on such chats; it only calls the tool.
 - **Consent before a contact** (plan §2.4): when the bot asks for an email it notes `emailAskedAt` and the
   chat page shows the email form with a consent line (en + de). An email given there (`/api/email`
   requires `consent: true`), or typed into the chat after the ask, sets `consentAt`. A contact is made
-  only with `consentAt` and only when the bot had asked (sales interest or an escalation); an email the
+  only with `consentAt` and only when the bot had asked (sales interest, an escalation, or a question it could not answer); an email the
   instance stated alone is no consent.
 - **Abuse** (plan §4.3): after a `spam/abuse` answer the visitor's hashed session is stored in
   `blocked_visitor` for 24 h; every public API endpoint answers it 403 "This chat is not available right
@@ -169,7 +175,7 @@ knowledge index refresh, on the module's tick.
 | `release.json` | `id`, `version`, `coreApi`, `mounts` |
 | `official.ts`, `manifest.ts`, `live.ts` | the module definition, its manifest, its wiring to the SDK context |
 | `tools.ts` | the `support.*` registry tools (pages, CLI, MCP and the agent all use these) |
-| `duty.ts` | who is on duty (weekly slots, overrides, default person, explicit time zones), whom to notify |
+| `duty.ts` | who is on duty (weekly slots, overrides, default person, explicit time zones) |
 | `escalation.ts` | escalate or not: plain rules over Clef's answers (free tiers never) |
 | `decision-kinds.ts` | the Clef kinds (`support.message_intent`, `.message_area`, `.mood`, `.urgency`, `.answerable`, `.answer_safe`, `.needs_person`) as plain specs |
 | `db-store.ts`, `memory-store.ts`, `store-contract.ts` | storage over `mod_support` and in memory, one contract spec for both |

@@ -43,6 +43,13 @@
       "when": 1797200000006,
       "tag": "0006_one_instances_site",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797200000007,
+      "tag": "0007_person_told",
+      "breakpoints": true
     }
   ]
 }

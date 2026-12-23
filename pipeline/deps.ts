@@ -1,4 +1,4 @@
-import type { AiReadiness, DecisionKindSpec, Locale, ModuleDecisionResult, ModuleNoticeInput, PushPayload } from 'eigen-sdk/official'
+import type { AiReadiness, DecisionKindSpec, Locale, ModuleDecisionResult, ModuleNoticeInput } from 'eigen-sdk/official'
 import type { VisitorEvent } from '../feed'
 import type { SupportEvent, SupportStore } from '../types'
 import type { PipelineStore } from './store'
@@ -26,9 +26,15 @@ export type PipelineDeps = {
   /** The visitor's live feed (feed.ts). */
   publish: (conversationId: string, event: VisitorEvent) => Promise<void>
   emit: (type: SupportEvent, payload: Record<string, unknown>) => Promise<void>
-  /** Push to a member's devices (Notifications); null when they have no device. */
-  push: (personId: string, payload: PushPayload) => Promise<unknown>
-  /** The language a member reads the app in (personLocale): what is pushed to them is written in it. */
+  /** A notice to one member (notificationsOf(ctx)): their bell and their devices, once per key. */
+  notify: (personId: string, notice: ModuleNoticeInput) => Promise<void>
+  /** One email to a member's own address, from the company's default sender (mailOf(ctx).company). */
+  mailPerson: (personId: string, mail: { subject: string; text: string; html: string }) => Promise<'sent' | 'not_set_up' | 'suppressed'>
+  /** The company's owner: the default person while none is chosen. */
+  ownerId: () => Promise<string>
+  /** This instance's address, for links in an email. */
+  origin: () => Promise<string>
+  /** The language a member reads the app in (personLocale): what they are told is written in it. */
   localeOf: (personId: string) => Promise<Locale>
   /** Whether a member counts as away (do-not-disturb, Messages' presence). */
   isAway: (personId: string) => Promise<boolean>
@@ -40,7 +46,7 @@ export type PipelineDeps = {
     drive: (folderId: string) => Promise<SourceDoc[]>
     wiki: (slugs: string[]) => Promise<SourceDoc[]>
   }
-  /** The desk page a pushed person opens. */
+  /** The desk page a notice opens. */
   deskUrl: (conversationId: string) => string
   /** Whether the company's AI slots Support needs resolve now (aiReadinessOf(ctx).check, no model call). */
   aiReadiness: () => Promise<AiReadiness>

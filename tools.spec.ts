@@ -352,16 +352,27 @@ describe('reply by email (plan §3.3)', () => {
     expect(fed.at(-1)?.event).toMatchObject({ type: 'message', author: 'person', authorName: 'Anna' })
   })
 
-  it('refused without a sender, without an email, or for a chat that is not waiting; nothing is stored', async () => {
+  it('refused without a sender, without an email, or for a chat that is closed or someone else’s; nothing is stored', async () => {
     const c = await seeded({ state: 'waiting', email: 'kim@example.org' })
     await refused(run('support.reply_by_email', ANNA, { conversationId: c.id, text: 'x' }), 'invalid_input', /sender/)
     await run('support.rules_set', ADA, { replyFrom: 'help@k.de' })
     const noMail = await store.addConversation(conversation('s', { state: 'waiting', email: null }))
     await refused(run('support.reply_by_email', ANNA, { conversationId: noMail.id, text: 'x' }), 'data_conflict', /no email/)
-    const open = await store.addConversation(conversation('s', { state: 'open', email: 'kim@example.org' }))
-    await refused(run('support.reply_by_email', ANNA, { conversationId: open.id, text: 'x' }), 'data_conflict')
+    for (const over of [{ state: 'closed' as const }, { state: 'with_person' as const, holderId: 'ben' }]) {
+      const other = await store.addConversation(conversation('s', { ...over, email: 'kim@example.org' }))
+      await refused(run('support.reply_by_email', ANNA, { conversationId: other.id, text: 'x' }), 'data_conflict')
+    }
     expect(mails).toEqual([])
     expect(await store.messages(c.id)).toEqual([])
+  })
+
+  it('a visitor who left their email and went away can be written to while the AI still answers, or while you hold the chat', async () => {
+    await store.addSite(site('s'))
+    await run('support.rules_set', ADA, { replyFrom: 'help@k.de' })
+    for (const over of [{ state: 'open' as const }, { state: 'with_person' as const, holderId: 'anna' }]) {
+      const c = await store.addConversation(conversation('s', { ...over, email: 'kim@example.org' }))
+      expect(await run('support.reply_by_email', ANNA, { conversationId: c.id, text: 'Hi' })).toMatchObject({ sentTo: 'kim@example.org' })
+    }
   })
 })
 

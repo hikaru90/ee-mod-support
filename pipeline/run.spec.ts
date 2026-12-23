@@ -5,10 +5,10 @@ import type { VisitorEvent } from '../feed'
 import { InMemorySupportStore } from '../memory-store'
 import { conversation, site } from '../store-contract'
 import type { Conversation, Message, SupportEvent } from '../types'
-import { enforceRetention, knowledgeDue, monthsBefore, rerunPending, tick } from './chores'
+import { checkUnanswered, enforceRetention, knowledgeDue, monthsBefore, rerunPending, tick } from './chores'
 import type { PipelineDeps } from './deps'
 import { fileDeskAnswer } from './desk-answers'
-import { checkPickups } from './escalate'
+import { nextStep } from './attend'
 import { passagesOf, refreshKnowledge } from './knowledge'
 import { answerOrUnavailable, emailIn, runVisitorMessage } from './run'
 import { MemoryPipelineStore } from './store'
@@ -34,6 +34,9 @@ let published: Array<{ c: string; e: VisitorEvent }>
 let emitted: Array<{ type: SupportEvent; payload: Record<string, unknown> }>
 let pushed: Array<{ to: string; title: string }>
 let pushedBodies: string[]
+let keys: Set<string>
+let mails: Array<{ to: string; subject: string; text: string; html: string }>
+let mailAnswer: 'sent' | 'not_set_up' | 'suppressed'
 let locales: Record<string, 'en' | 'de'>
 let contacts: Array<{ name: string; email: string }>
 let away: Set<string>
@@ -53,6 +56,9 @@ beforeEach(async () => {
   emitted = []
   pushed = []
   pushedBodies = []
+  keys = new Set()
+  mails = []
+  mailAnswer = 'sent'
   locales = {}
   contacts = []
   away = new Set()
@@ -75,10 +81,18 @@ beforeEach(async () => {
     embed: async (inputs) => inputs.map(embedOf),
     publish: async (c, e) => void published.push({ c, e }),
     emit: async (type, payload) => void emitted.push({ type, payload }),
-    push: async (to, p) => {
-      pushed.push({ to, title: p.title })
-      pushedBodies.push(p.body)
+    notify: async (to, n) => {
+      if (keys.has(`${to} ${n.key}`)) return
+      keys.add(`${to} ${n.key}`)
+      pushed.push({ to, title: n.title })
+      pushedBodies.push(n.detail ?? '')
     },
+    mailPerson: async (to, m) => {
+      if (mailAnswer === 'sent') mails.push({ to, ...m })
+      return mailAnswer
+    },
+    ownerId: async () => 'owner',
+    origin: async () => 'https://os.k.de',
     isAway: async (id) => away.has(id),
     createContact: async (c) => void contacts.push({ name: c.name, email: c.email }),
     readSources: {
@@ -167,7 +181,7 @@ describe('one visitor message', () => {
     answers = { 'support.message_intent': 'question', 'support.message_area': 'product', 'support.answerable': 'yes', 'support.answer_safe': 'unsafe' }
     const { c, m } = await chat()
     await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
-    expect(await botTexts(c)).toEqual(["I'm sorry, I can't answer that from what we've published. You may find it in our docs: https://k.de/docs"])
+    expect(await botTexts(c)).toEqual(["I'm sorry, I can't answer that from what we've published. You may find it in our docs: https://k.de/docs", 'If you leave your email address here, we can get back to you.'])
     expect(await store.gaps({ open: true })).toEqual([expect.objectContaining({ messageId: m.id, area: 'product' })])
     expect(emitted.map((e) => e.type)).toContain('support.gap_found')
     expect(asked).not.toContain('support.needs_person')
@@ -178,7 +192,7 @@ describe('one visitor message', () => {
     const { c, m } = await chat()
     await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
     expect(written).toEqual([])
-    expect(await botTexts(c)).toEqual(["I'm sorry, I can't answer that from what we've published. You may find it in our docs: https://k.de/docs"])
+    expect(await botTexts(c)).toEqual(["I'm sorry, I can't answer that from what we've published. You may find it in our docs: https://k.de/docs", 'If you leave your email address here, we can get back to you.'])
     expect(await store.gaps({ open: true })).toHaveLength(1)
   })
 
@@ -205,7 +219,7 @@ describe('one visitor message', () => {
     const { c, m } = await chat({ language: 'es' })
     await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
     expect(written[0]).toContain('Language: es')
-    expect(await botTexts(c)).toEqual(['Lo siento…'])
+    expect(await botTexts(c)).toEqual(['Lo siento…', 'Lo siento…'])
   })
 
   it('sales interest: an ask for an email (with the consent line); an email left after it is consent and makes a contact', async () => {
@@ -297,7 +311,7 @@ describe('escalation (pro only)', () => {
     const { c, m } = await chat(pro)
     await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: true })
     expect(pushed).toEqual([{ to: 'anna', title: 'Support: ein Kunde braucht einen Menschen' }])
-    expect(pushedBodies).toEqual(['Ein Kunde (Pro) wartet im Support-Chat.'])
+    expect(pushedBodies).toEqual([expect.stringContaining('im Support-Chat')])
   })
 
   it('do-not-disturb counts as away: the default person is pushed', async () => {
@@ -316,22 +330,92 @@ describe('escalation (pro only)', () => {
     expect(await store.gaps({ open: true })).toEqual([])
   })
 
-  it('nobody takes over within the pickup time: the tick pushes the default person, once', async () => {
-    const { c, m } = await chat(pro)
+  const later = async (minutes: number) => {
+    now = new Date(NOW.getTime() + minutes * 60_000)
+    return checkUnanswered(d)
+  }
+
+  it('nobody answers: the default person is told after the pickup time, and emailed after it again, each once', async () => {
+    const { c, m } = await chat({ ...pro, email: null }, 'My invoice <b>is</b> wrong')
     await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: true })
-    now = new Date(NOW.getTime() + 4 * 60_000)
-    expect(await checkPickups(d)).toBe(0)
-    now = new Date(NOW.getTime() + 6 * 60_000)
-    expect(await checkPickups(d)).toBe(1)
-    expect(await checkPickups(d)).toBe(0)
+    expect(await later(4)).toBe(0)
+    expect(await later(6)).toBe(1)
+    expect(await later(7)).toBe(0)
     expect(pushed.map((p) => p.to)).toEqual(['anna', 'ada'])
+    expect(mails).toEqual([])
+    expect(await later(12)).toBe(1)
+    expect(await later(30)).toBe(0)
+    expect(mails).toHaveLength(1)
+    expect(mails[0].to).toBe('ada')
+    expect(mails[0].text).toContain('My invoice <b>is</b> wrong')
+    expect(mails[0].text).toContain(`https://os.k.de/m/support?c=${c.id}`)
+    expect(mails[0].html).toContain('&lt;b&gt;is&lt;/b&gt;')
+    // The visitor stops waiting: asked for an email, so we can write to them.
+    expect((await botTexts(c)).at(-1)).toMatch(/^Nobody from our team is available right now\. Please leave your email/)
+    expect((await store.conversation(c.id))?.emailAskedAt).toEqual(new Date(NOW.getTime() + 12 * 60_000))
   })
 
-  it('outside duty hours: nobody is pushed; the visitor hears a person replies by email by the next slot', async () => {
+  it('no duty times and no default person: the owner gets the notice, then the email', async () => {
+    for (const o of (await store.duty()).overrides) await store.removeOverride(o.id)
+    await store.setDuty(null, [])
+    const { c, m } = await chat(pro)
+    await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: true })
+    expect(pushed.map((p) => p.to)).toEqual(['owner'])
+    expect(await botTexts(c)).toEqual(['I’ve asked a person from our team to take over. They’ll join this chat shortly.'])
+    await later(6)
+    expect(mails.map((x) => x.to)).toEqual(['owner'])
+  })
+
+  it('a person answered in time: no email', async () => {
+    const { c, m } = await chat(pro)
+    await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: true })
+    now = new Date(NOW.getTime() + 60_000)
+    await store.addMessage({ conversationId: c.id, author: 'person', personId: 'anna', text: 'Hi', sources: [], decisionIds: [], answers: {}, at: now })
+    expect(await later(60)).toBe(0)
+    expect(mails).toEqual([])
+  })
+
+  it('the person holding the chat went away: told when the visitor waits, then emailed', async () => {
+    const { c, m } = await chat({ ...pro, state: 'with_person', holderId: 'anna' })
+    await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
+    expect(await later(0)).toBe(0)
+    expect(await later(1)).toBe(0)
+    expect(await later(3)).toBe(1)
+    expect(pushed).toEqual([{ to: 'anna', title: 'Support: the visitor is waiting for your answer' }])
+    expect(await later(9)).toBe(1)
+    expect(mails.map((x) => x.to)).toEqual(['anna'])
+  })
+
+  it('a website visitor leaves their email: a person is told, and emailed when nobody wrote back', async () => {
+    const { c } = await chat({ email: 'kim@example.org', consentAt: NOW })
+    expect(await later(0)).toBe(1)
+    expect(pushed).toEqual([{ to: 'anna', title: 'Support: a visitor left their email for you' }])
+    await later(6)
+    await later(12)
+    expect(mails).toEqual([expect.objectContaining({ to: 'ada', text: expect.stringContaining('kim@example.org') })])
+    expect(await botTexts(c)).toEqual([])
+  })
+
+  it('the email cannot go out: the bell says why, once', async () => {
+    mailAnswer = 'not_set_up'
+    away = new Set(['anna', 'ada'])
+    const { c, m } = await chat(pro)
+    await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: true })
+    expect(pushed).toEqual([{ to: 'ada', title: 'Support: a chat still needs you, and the email to you failed' }])
+    expect(pushedBodies[0]).toContain('Email is not set up')
+    expect(await later(10)).toBe(0)
+  })
+
+  it('refuses a pickup time that is not positive', () => {
+    expect(() => nextStep({ told: [], first: 'a', last: 'a', away: new Set(), now, pickupMinutes: 0 })).toThrow(/pickupMinutes/)
+  })
+
+  it('outside duty hours: no notice, the default person is emailed at once; the visitor hears a person replies by email by the next slot', async () => {
     now = new Date('2026-12-14T15:00:00Z') // Monday 16:00 Berlin, after the slot
     const { c, m } = await chat(pro)
     await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: true })
     expect(pushed).toEqual([])
+    expect(mails.map((x) => x.to)).toEqual(['ada'])
     expect((await store.conversation(c.id))?.state).toBe('waiting')
     const [text] = await botTexts(c)
     expect(text).toMatch(/^Nobody from our team is available right now\. A person replies by email by Monday/)

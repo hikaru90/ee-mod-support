@@ -142,9 +142,11 @@ describe.skipIf(!url)('Support store (Postgres, module role)', () => {
     expect(await p.addCostUsd(c.id, 0.25)).toBeCloseTo(0.25)
     expect(await p.addCostUsd(c.id, 0.5)).toBeCloseTo(0.75)
 
-    expect(await p.recordNotice(c.id, AT, 'on_duty', 'anna', AT)).toBe(true)
-    expect(await p.recordNotice(c.id, AT, 'on_duty', 'anna', AT)).toBe(false)
-    expect(await p.notices(c.id, AT)).toEqual(['on_duty'])
+    const told = { step: 'bell' as const, personId: 'anna', at: AT }
+    expect(await p.recordTold(c.id, 'waiting:1', told)).toBe(true)
+    expect(await p.recordTold(c.id, 'waiting:1', told)).toBe(false)
+    expect(await p.told(c.id, 'waiting:1')).toEqual([told])
+    expect(await p.told(c.id, 'waiting:2')).toEqual([])
 
     expect(await p.choreRanAt('retention')).toBeNull()
     await p.choreRan('retention', AT)

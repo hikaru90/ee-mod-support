@@ -4,9 +4,11 @@ import {
   backgroundOf,
   companyOf,
   decisionsOf,
+  directoryOf,
   embeddingsOf,
   extractChatContent,
   hubServices,
+  mailOf,
   notificationsOf,
   personLocale,
   presenceOf,
@@ -90,6 +92,8 @@ const driveRead = z.object({ file: z.object({ id: z.string(), name: z.string() }
 const wikiRead = z.object({ pages: z.array(z.object({ slug: z.string(), title: z.string(), body: z.string() }).passthrough()) })
 // As the Email module's email.sender_list returns them (core src/lib/core-modules/email/platform/tools.ts).
 const senderList = z.array(z.object({ address: z.string(), displayName: z.string().nullable(), isDefault: z.boolean() }).passthrough())
+// As the core's company mail answers a send (src/lib/server/mail/company-mail.ts SendMailResult).
+const mailResult = z.object({ status: z.enum(['sent', 'scheduled', 'suppressed']) }).passthrough()
 // As Brand's brand.visual_set_list returns them (BrandVisualSet: status draft|active|retired, cssVars by role).
 const visualSets = z.array(z.object({ id: z.string(), status: z.enum(['draft', 'active', 'retired']), cssVars: z.record(z.string(), z.string()) }).passthrough())
 
@@ -218,7 +222,18 @@ export async function pipelineDeps(): Promise<PipelineDeps> {
     },
     publish: (conversationId, event) => supportFeed.publish(conversationId, event),
     emit: (type, payload) => ctx.events.emit(type, payload),
-    push: (personId, payload) => ctx.people.asPerson(personId, () => ctx.push.toPerson(personId, payload)),
+    notify: async (personId, notice) => void (await ctx.people.asPerson(personId, () => notificationsOf(ctx).notify(personId, notice))),
+    mailPerson: (personId, mail) =>
+      ctx.people.asPerson(personId, async () => {
+        const company = mailOf(ctx).company
+        if (!(await company.isConfigured())) return 'not_set_up'
+        const to = (await directoryOf(ctx).members()).find((m) => m.id === personId)?.email
+        if (!to) throw new Error(`support: ${personId} is no member with an email address`)
+        const { status } = mailResult.parse(await company.send({ to, ...mail }))
+        return status === 'suppressed' ? 'suppressed' : 'sent'
+      }),
+    ownerId: () => owner(ctx),
+    origin,
     aiReadiness: () => asOwner(ctx, () => aiReadinessOf(ctx).check([...SUPPORT_AI_SLOTS])),
     localeOf: (personId) => personLocale(personId),
     notifyAdmins: async (notice) => {

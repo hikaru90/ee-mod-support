@@ -346,7 +346,7 @@ const rulesSchema = z
     costCapCents: z.number().int().min(0).max(100_000).describe('AI cost cap per conversation, in cents.'),
     retentionMonths: z.number().int().min(1).max(120),
     docsUrl: z.string().url().startsWith('https://').nullable(),
-    pickupMinutes: z.number().int().min(1).max(240).describe('Minutes the person on duty has before the default person is told.'),
+    pickupMinutes: z.number().int().min(1).max(240).describe('Minutes without an answer before the default person is told, and again before they get an email.'),
     replyFrom: z.email().nullable().describe('The support mailbox email replies go out from: one of the Email module’s senders (support.reply_senders); null for none.'),
   })
   .strict()
@@ -830,7 +830,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       name: 'support.rules_get',
       module: SUPPORT_MODULE_ID,
       summary:
-        'Support rules: the support areas, AI cost cap per conversation (cents), retention (months), the docs link, the pickup time before the default person is told, the sender email replies go out from, and which tiers can reach a person (pro only, for now).',
+        'Support rules: the support areas, AI cost cap per conversation (cents), retention (months), the docs link, the minutes without an answer before the default person is told and then emailed (pickupMinutes), the sender email replies go out from, and which tiers can reach a person (pro only, for now).',
       auditClass: 'read',
       permission: MEMBERS,
       inputSchema: none,
@@ -867,7 +867,7 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
       name: 'support.reply_by_email',
       module: SUPPORT_MODULE_ID,
       summary:
-        'Answer a support chat that waits for us (escalated, nobody on duty) by email to the visitor’s address, from the support sender in the rules (replyFrom), through the Email module (its permission and approval apply). Your words are stored in the chat as yours, so the visitor also sees them when they come back.',
+        'Write to a support chat’s visitor by email, at the address they left (the chat is not closed and nobody else holds it), from the support sender in the rules (replyFrom), through the Email module (its permission and approval apply). Your words are stored in the chat as yours, so the visitor also sees them when they come back.',
       auditClass: 'external',
       approvalRisk: 'external',
       activity: () => 'Answered a support chat by email',
@@ -878,7 +878,8 @@ export function createSupportTools(deps: () => Promise<SupportDeps>): ToolDescri
         const me = await personOf(ctx, 'srv_person_email')
         const d = await deps()
         const c = await conversationOf(ctx, d, i.conversationId)
-        if (c.state !== 'waiting') throw await refusal(ctx, 'data_conflict', 'srv_email_only_waiting')
+        if (c.state === 'closed') throw await refusal(ctx, 'data_conflict', 'srv_closed')
+        if (c.state === 'with_person' && c.holderId !== me && !isAdmin(ctx)) throw await refusal(ctx, 'data_conflict', 'srv_held_by_other', {}, { holderId: c.holderId })
         if (!c.email) throw await refusal(ctx, 'data_conflict', 'srv_no_visitor_email')
         const from = (await d.store.rules()).replyFrom
         if (!from) throw await refusal(ctx, 'invalid_input', 'srv_no_sender')

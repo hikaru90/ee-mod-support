@@ -404,7 +404,7 @@
           <p class="text-xs text-muted-foreground">{m.support_state_closed()}</p>
         {/if}
 
-        {#if c.state === 'waiting' && c.email}
+        {#if c.email && c.state !== 'closed' && (c.state !== 'with_person' || mine || data.admin)}
           <details class="mt-3" data-testid="support-reply-by-email">
             <summary class="cursor-pointer text-sm font-medium">{m.support_reply_by_email()}</summary>
             {#if data.replyFrom}

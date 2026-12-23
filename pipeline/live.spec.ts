@@ -18,9 +18,13 @@ const inScope = (who?: string): string => {
 }
 
 let ctx: OfficialModuleContext
+let mailed: unknown[]
+let configured: boolean
 vi.mock('../live', () => ({ boundSupportContext: () => ctx }))
 
 beforeEach(() => {
+  mailed = []
+  configured = true
   const base = officialTestContext({
     moduleId: 'support',
     data: { db: (() => (() => {}) as never) as never },
@@ -39,7 +43,6 @@ beforeEach(() => {
         return { choices: [{ message: { content: 'Pro costs 30 euros.' } }], usage: { cost: 0.001 } }
       }) as never,
     },
-    push: { toPerson: (async (id: string) => void inScope(id)) as never },
   })
   ctx = Object.assign(base, {
     company: { ownerId: async () => 'owner' },
@@ -47,6 +50,9 @@ beforeEach(() => {
     embeddings: { embed: async (id: string, inputs: string[]) => (inScope(id), inputs.map(() => [1])) },
     aiReadiness: { check: async () => (inScope('owner'), memoryAiReadiness({}).check(['chat'])) },
     hub: { origin: async () => 'https://os.k.de' },
+    notifications: { notify: async (_module: string, id: string) => (inScope(id), { added: true }) },
+    directory: { members: async () => (inScope(), [{ id: 'ada', name: 'Ada', email: 'ada@k.de', image: null, kind: 'human' }]) },
+    mail: { company: { isConfigured: async () => (inScope(), configured), send: async (m: unknown) => (inScope('ada'), mailed.push(m), { id: 'x', status: 'sent', messageId: null }) } },
   }) as never
 })
 
@@ -60,7 +66,12 @@ describe('the pipeline’s calls into the core, outside any request', () => {
     await expect(d.embed(['x'])).resolves.toEqual([[1]])
     await expect(d.embed(['x'], 'ada')).resolves.toEqual([[1]])
     await expect(d.aiReadiness()).resolves.toMatchObject({ ready: true })
-    await expect(d.push('ada', { title: 't', body: 'b' } as never)).resolves.toBeUndefined()
+    await expect(d.notify('ada', { key: 'k', title: 't', href: '/m/support' })).resolves.toBeUndefined()
+    await expect(d.mailPerson('ada', { subject: 's', text: 't', html: 'h' })).resolves.toBe('sent')
+    expect(mailed).toEqual([{ to: 'ada@k.de', subject: 's', text: 't', html: 'h' }])
+    configured = false
+    await expect(d.mailPerson('ada', { subject: 's', text: 't', html: 'h' })).resolves.toBe('not_set_up')
+    expect(mailed).toHaveLength(1)
     await expect(d.createContact({ name: 'V', email: 'v@x.de', why: 'asked' })).resolves.toBeUndefined()
   })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { instantOf, localOf, notifyTarget, whoIsOnDuty, type DutyAnswer } from './duty'
+import { instantOf, localOf, whoIsOnDuty } from './duty'
 import type { DutyOverride, DutySlot, Weekday } from './types'
 
 // 2026-12-14 is a Monday. Berlin is UTC+1 in December, New York UTC−5.
@@ -107,37 +107,5 @@ describe('localOf / instantOf', () => {
     expect(localOf(at('2026-12-14T09:30:00Z'), BERLIN)).toEqual({ day: '2026-12-14', weekday: 1, minutes: 630 })
     expect(instantOf('2026-12-14', 630, BERLIN)).toEqual(at('2026-12-14T09:30:00Z'))
     expect(instantOf('2026-07-14', 630, BERLIN)).toEqual(at('2026-07-14T08:30:00Z'))
-  })
-})
-
-describe('notifyTarget', () => {
-  const onDuty = (personId: string, fallback: string | null): DutyAnswer => ({ onDuty: { personId, via: 'slot', until: at('2026-12-14T12:00:00Z') }, fallback, nextAt: null })
-  const escalatedAt = at('2026-12-14T10:00:00Z')
-
-  it('the person on duty first', () => {
-    expect(notifyTarget({ duty: onDuty('anna', 'owner'), escalatedAt, now: at('2026-12-14T10:01:00Z'), pickupMinutes: 5, away: new Set() })).toEqual({ kind: 'on_duty', personId: 'anna' })
-  })
-
-  it('not taken over within pickupMinutes: the default person', () => {
-    expect(notifyTarget({ duty: onDuty('anna', 'owner'), escalatedAt, now: at('2026-12-14T10:04:59Z'), pickupMinutes: 5, away: new Set() }).kind).toBe('on_duty')
-    expect(notifyTarget({ duty: onDuty('anna', 'owner'), escalatedAt, now: at('2026-12-14T10:05:00Z'), pickupMinutes: 5, away: new Set() })).toEqual({ kind: 'default', personId: 'owner' })
-  })
-
-  it('do-not-disturb counts as away: straight to the default person', () => {
-    expect(notifyTarget({ duty: onDuty('anna', 'owner'), escalatedAt, now: escalatedAt, pickupMinutes: 5, away: new Set(['anna']) })).toEqual({ kind: 'default', personId: 'owner' })
-  })
-
-  it('the default person is the one on duty, or none is set: they stay the one to tell', () => {
-    expect(notifyTarget({ duty: onDuty('owner', 'owner'), escalatedAt, now: at('2026-12-14T11:00:00Z'), pickupMinutes: 5, away: new Set() })).toEqual({ kind: 'on_duty', personId: 'owner' })
-    expect(notifyTarget({ duty: onDuty('anna', null), escalatedAt, now: at('2026-12-14T11:00:00Z'), pickupMinutes: 5, away: new Set() })).toEqual({ kind: 'on_duty', personId: 'anna' })
-  })
-
-  it('nobody on duty: an email reply by the next slot', () => {
-    const next = at('2026-12-15T08:00:00Z')
-    expect(notifyTarget({ duty: { onDuty: null, fallback: 'owner', nextAt: next }, escalatedAt, now: escalatedAt, pickupMinutes: 5, away: new Set() })).toEqual({ kind: 'email', nextAt: next })
-  })
-
-  it('refuses a pickup time that is not positive', () => {
-    expect(() => notifyTarget({ duty: onDuty('anna', 'owner'), escalatedAt, now: escalatedAt, pickupMinutes: 0, away: new Set() })).toThrow(/pickupMinutes/)
   })
 })

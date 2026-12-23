@@ -10,8 +10,8 @@ import type { DutyOverride, DutySlot, Weekday } from './types'
  *  - Otherwise the slot covering now (earliest start, then person id, when several do).
  *  - Otherwise nobody is on duty: `nextAt` says when the next slot or override begins (within 8 days),
  *    so the bot can tell a pro visitor "a person replies by email by <then>".
- *  - `fallback` is always the default person: who is told when the person on duty does not take an
- *    escalation over in time (rules.pickupMinutes), or is away (do-not-disturb counts as away).
+ *  - `fallback` is always the default person: who is told when the person on duty does not
+ *    answer in time, or is away (pipeline/attend.ts).
  */
 
 export type OnDuty = { personId: string; via: 'override' | 'slot'; until: Date }
@@ -157,29 +157,4 @@ function nextStart(now: Date, slots: readonly DutySlot[], overrides: readonly Du
   }
   for (const o of overrides) consider(instantOf(o.from, 0, o.timeZone))
   return best === null ? null : new Date(best)
-}
-
-/**
- * Whom an escalation (pro only) notifies now (plan §3.4): the person on duty first; when they are away
- * (do-not-disturb) or have not taken it over within `pickupMinutes` of the escalation, the default
- * person. Outside every slot: nobody is pushed; the visitor gets an email reply by `nextAt`.
- */
-export type NotifyTarget = { kind: 'on_duty' | 'default'; personId: string } | { kind: 'email'; nextAt: Date | null }
-
-export function notifyTarget(input: {
-  duty: DutyAnswer
-  escalatedAt: Date
-  now: Date
-  pickupMinutes: number
-  /** People who count as not available (do-not-disturb). */
-  away: ReadonlySet<string>
-}): NotifyTarget {
-  const { duty, escalatedAt, now, pickupMinutes, away } = input
-  if (!Number.isFinite(pickupMinutes) || pickupMinutes <= 0) throw new Error(`duty: pickupMinutes must be positive, got ${pickupMinutes}`)
-  if (!duty.onDuty) return { kind: 'email', nextAt: duty.nextAt }
-  const late = now.getTime() - escalatedAt.getTime() >= pickupMinutes * 60_000
-  if (!late && !away.has(duty.onDuty.personId)) return { kind: 'on_duty', personId: duty.onDuty.personId }
-  if (duty.fallback && duty.fallback !== duty.onDuty.personId) return { kind: 'default', personId: duty.fallback }
-  // The default person is the one on duty (or none is set): they stay the one to tell.
-  return { kind: 'on_duty', personId: duty.onDuty.personId }
 }

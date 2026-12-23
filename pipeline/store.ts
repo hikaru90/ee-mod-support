@@ -1,3 +1,4 @@
+import type { Told, ToldStep } from './attend'
 import type postgres from 'postgres'
 import { FORMER_MEMBER, type MessageSource } from '../types'
 
@@ -16,7 +17,6 @@ export type DeskAnswer = { id: string; question: string; answer: string; filedBy
 
 export type Pending = { messageId: string; conversationId: string; talkToPerson: boolean; queuedAt: Date; attempts: number }
 
-export type NoticeTarget = 'on_duty' | 'default' | 'email'
 
 export type PipelineStore = {
   // knowledge
@@ -45,9 +45,10 @@ export type PipelineStore = {
   costUsd(conversationId: string): Promise<number>
   addCostUsd(conversationId: string, usd: number): Promise<number>
   // escalation pushes
-  notices(conversationId: string, escalatedAt: Date): Promise<NoticeTarget[]>
-  /** True when this notice was recorded now, false when it was recorded before (not pushed twice). */
-  recordNotice(conversationId: string, escalatedAt: Date, target: NoticeTarget, personId: string | null, at: Date): Promise<boolean>
+  /** Who was told about one ask of a chat, and how (attend.ts). */
+  told(conversationId: string, ask: string): Promise<Told[]>
+  /** True when this step was recorded now, false when it was recorded before (nobody is told twice). */
+  recordTold(conversationId: string, ask: string, told: Told): Promise<boolean>
   // chores
   choreRanAt(name: string): Promise<Date | null>
   choreRan(name: string, at: Date): Promise<void>
@@ -151,14 +152,15 @@ export class PgPipelineStore implements PipelineStore {
     return Number(r.usd)
   }
 
-  async notices(conversationId: string, escalatedAt: Date) {
-    const rows = await this.sql<{ target: NoticeTarget }[]>`SELECT target FROM escalation_notice WHERE conversation_id = ${conversationId} AND escalated_at = ${escalatedAt}`
-    return rows.map((r) => r.target)
+  async told(conversationId: string, ask: string) {
+    const rows = await this.sql<{ step: ToldStep; person_id: string; at: Date }[]>`
+      SELECT step, person_id, at FROM person_told WHERE conversation_id = ${conversationId} AND ask = ${ask} ORDER BY at`
+    return rows.map((r) => ({ step: r.step, personId: r.person_id, at: r.at }))
   }
 
-  async recordNotice(conversationId: string, escalatedAt: Date, target: NoticeTarget, personId: string | null, at: Date) {
-    const r = await this.sql`INSERT INTO escalation_notice (conversation_id, escalated_at, target, person_id, at)
-      VALUES (${conversationId}, ${escalatedAt}, ${target}, ${personId}, ${at}) ON CONFLICT DO NOTHING`
+  async recordTold(conversationId: string, ask: string, t: Told) {
+    const r = await this.sql`INSERT INTO person_told (conversation_id, ask, step, person_id, at)
+      VALUES (${conversationId}, ${ask}, ${t.step}, ${t.personId}, ${t.at}) ON CONFLICT DO NOTHING`
     return r.count === 1
   }
 
@@ -180,6 +182,7 @@ export class PgPipelineStore implements PipelineStore {
     await this.sql.begin(async (tx) => {
       await tx`UPDATE desk_answer SET filed_by = ${FORMER_MEMBER} WHERE filed_by = ${memberId}`
       await tx`UPDATE escalation_notice SET person_id = ${FORMER_MEMBER} WHERE person_id = ${memberId}`
+      await tx`UPDATE person_told SET person_id = ${FORMER_MEMBER} WHERE person_id = ${memberId}`
     })
   }
 }
@@ -202,7 +205,7 @@ export class MemoryPipelineStore implements PipelineStore {
   steps = new Map<string, unknown>()
   pendingRows = new Map<string, Pending>()
   costs = new Map<string, number>()
-  noticeRows: Array<{ conversationId: string; escalatedAt: number; target: NoticeTarget; personId: string | null }> = []
+  toldRows: Array<Told & { conversationId: string; ask: string }> = []
   chores = new Map<string, Date>()
   deleted: Date[] = []
   #n = 0
@@ -266,12 +269,12 @@ export class MemoryPipelineStore implements PipelineStore {
     this.costs.set(conversationId, next)
     return next
   }
-  async notices(conversationId: string, escalatedAt: Date) {
-    return this.noticeRows.filter((n) => n.conversationId === conversationId && n.escalatedAt === escalatedAt.getTime()).map((n) => n.target)
+  async told(conversationId: string, ask: string) {
+    return this.toldRows.filter((t) => t.conversationId === conversationId && t.ask === ask).map(({ step, personId, at }) => ({ step, personId, at }))
   }
-  async recordNotice(conversationId: string, escalatedAt: Date, target: NoticeTarget, personId: string | null) {
-    if (this.noticeRows.some((n) => n.conversationId === conversationId && n.escalatedAt === escalatedAt.getTime() && n.target === target)) return false
-    this.noticeRows.push({ conversationId, escalatedAt: escalatedAt.getTime(), target, personId })
+  async recordTold(conversationId: string, ask: string, t: Told) {
+    if (this.toldRows.some((r) => r.conversationId === conversationId && r.ask === ask && r.step === t.step)) return false
+    this.toldRows.push({ conversationId, ask, ...t })
     return true
   }
   async choreRanAt(name: string) {
@@ -286,6 +289,6 @@ export class MemoryPipelineStore implements PipelineStore {
   }
   async forgetMember(memberId: string) {
     for (const d of this.deskAnswers) if (d.filedBy === memberId) d.filedBy = FORMER_MEMBER
-    for (const n of this.noticeRows) if (n.personId === memberId) n.personId = FORMER_MEMBER
+    for (const t of this.toldRows) if (t.personId === memberId) t.personId = FORMER_MEMBER
   }
 }

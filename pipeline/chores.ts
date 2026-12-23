@@ -1,13 +1,12 @@
 import type { PipelineDeps } from './deps'
-import { checkPickups } from './escalate'
 import { refreshKnowledge } from './knowledge'
-import { answerFailed, answerOrUnavailable } from './run'
+import { answerFailed, answerOrUnavailable, attendChat } from './run'
 
 /**
  * The module's tick (backgroundOf(ctx).provideTick, every minute): every chore runs, a failing chore
  * does not stop the others, and the tick throws with every failure at the end (fail loud).
  *  - re-run visitor messages whose run did not finish (a crash; idempotent per step, run.ts);
- *  - push the default person about waiting chats nobody took over in time (escalate.ts);
+ *  - tell a person about chats nobody answered yet, by notice, then by email (attend.ts);
  *  - daily: delete conversations older than rules.retentionMonths;
  *  - hourly, and in the next minute after the allowlist changed (knowledgeDue): bring the knowledge
  *    index in line with the allowlist.
@@ -84,11 +83,28 @@ export async function refreshKnowledgeHourly(d: PipelineDeps): Promise<boolean> 
   return true
 }
 
+/** Chats that ask for a person: whoever is due to be told is told (attend.ts). One failing chat does not hold up the others. */
+export async function checkUnanswered(d: PipelineDeps): Promise<number> {
+  let told = 0
+  const failures: string[] = []
+  const held = await d.store.conversations({ states: ['waiting', 'with_person'], limit: 500 })
+  const left = (await d.store.conversations({ states: ['open'], limit: 500 })).filter((c) => c.consentAt)
+  for (const c of [...held, ...left]) {
+    try {
+      if (await attendChat(d, c)) told++
+    } catch (err) {
+      failures.push(`${c.id}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  if (failures.length) throw new Error(failures.join('; '))
+  return told
+}
+
 export async function tick(d: PipelineDeps): Promise<void> {
   const failures: string[] = []
   for (const [name, chore] of [
     ['re-run', rerunPending],
-    ['pickup', checkPickups],
+    ['unanswered', checkUnanswered],
     ['retention', enforceRetention],
     ['knowledge', refreshKnowledgeHourly],
   ] as const) {

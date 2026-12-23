@@ -15,6 +15,7 @@ import { isLlmNotConfigured, type ModuleDecisionResult } from 'eigen-sdk/officia
 import { ABUSE_BLOCK_HOURS, SUPPORT_PAGE, type Conversation, type Message, type MessageSource, type Mood } from '../types'
 import { serverMessages } from '../server-messages'
 import type { PipelineDeps } from './deps'
+import { attend } from './attend'
 import { escalate } from './escalate'
 import { searchKnowledge, type Passage } from './knowledge'
 import { citedPassages, noticeText, unavailableText, withoutMarkers, writingPrompt, type NoticeArgs, type NoticeKey } from './text'
@@ -256,6 +257,11 @@ async function answer(d: PipelineDeps, conv: Conversation, msg: Message, base: M
   } else {
     // Couldn't answer: an honest reply (with the docs link).
     await say(d, conv, msg, once, 'reply:cant_answer', 'cantAnswer', rules.docsUrl)
+    // ... and, once per chat, the offer to leave an email, so we can write to them (owner 2026-12-23).
+    if (!conv.email && !conv.emailAskedAt) {
+      await say(d, conv, msg, once, 'reply:ask_email', 'askEmail')
+      await askedEmail(d, conv, once)
+    }
   }
 
   // ... and the question becomes a knowledge gap for the team.
@@ -278,6 +284,26 @@ async function escalated(d: PipelineDeps, conv: Conversation, msg: Message, once
   await maybeContact(d, (await d.store.conversation(conv.id)) ?? conv, 'opened a support ticket in the website chat')
 }
 
+/**
+ * Tells whoever is due about a chat that asks for a person (attend.ts; true when someone was told). When a
+ * waiting chat reaches the email, nobody came in time: the visitor stops waiting and hears that a person
+ * replies by email (asked for theirs when we don't have it).
+ */
+export async function attendChat(d: PipelineDeps, conv: Conversation): Promise<boolean> {
+  const done = await attend(d, conv)
+  if (!done) return false
+  if (conv.state !== 'waiting' || done.ask.kind !== 'waiting' || done.step.step !== 'mail') return true
+  const msg = (await d.store.messages(conv.id)).filter((m) => m.author === 'visitor').at(-1)
+  if (!msg) throw new Error(`support: conversation ${conv.id} waits without a visitor message`)
+  const once: Once = (step, run) => onceFor(d, msg.id, step, run)
+  if (conv.email) await say(d, conv, msg, once, 'reply:late_by_email', 'byEmail', null)
+  else {
+    await say(d, conv, msg, once, 'reply:late_ask_email', 'askEmailForPerson')
+    await askedEmail(d, conv, once)
+  }
+  return true
+}
+
 /** The bot asked for an email: noted on the conversation and the visitor's page shows the consent line with the form. */
 async function askedEmail(d: PipelineDeps, conv: Conversation, once: Once): Promise<void> {
   await once('email_asked', async () => {
@@ -289,15 +315,15 @@ async function askedEmail(d: PipelineDeps, conv: Conversation, once: Once): Prom
 }
 
 /**
- * The visitor just consented: the contact is made now. The bot asks for an email only on sales interest
- * or an escalation (a ticket), so consent means one of them; escalatedAt tells which.
+ * The visitor just consented: the contact is made now. The bot asks for an email on sales interest, on
+ * an escalation (a ticket) and when it could not answer, so consent means one of them.
  */
 export async function contactOnConsent(d: PipelineDeps, conversationId: string): Promise<void> {
   const conv = await d.store.conversation(conversationId)
   if (!conv) throw new Error(`support: no conversation ${conversationId}`)
   // An email the visitor volunteered without the bot asking is kept for replies, not made a contact.
   if (!conv.emailAskedAt) return
-  await maybeContact(d, conv, conv.escalatedAt ? 'opened a support ticket in the website chat' : 'sales interest in the website support chat')
+  await maybeContact(d, conv, conv.escalatedAt ? 'opened a support ticket in the website chat' : 'left their email in the website support chat to be written to')
 }
 
 /**
