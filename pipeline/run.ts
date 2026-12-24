@@ -179,8 +179,8 @@ type Once = <T>(step: string, run: () => Promise<T>) => Promise<T>
 
 /** What a visitor can want that needs the knowledge: left unanswered, it is a gap for the team and the offer to write back. */
 const NEEDS_KNOWLEDGE: ReadonlySet<MessageIntent | null> = new Set<MessageIntent | null>(['question', 'problem', 'billing', 'sales_interest', 'complaint', null])
-/** Nothing is asked yet, so there is nothing a person would need to take over. */
-const NOTHING_ASKED: ReadonlySet<MessageIntent | null> = new Set<MessageIntent | null>(['greeting', 'thanks'])
+/** Nothing is asked of the company, so there is nothing a person would need to take over. */
+const NOTHING_ASKED: ReadonlySet<MessageIntent | null> = new Set<MessageIntent | null>(['greeting', 'thanks', 'off_topic'])
 
 async function answer(d: PipelineDeps, conv: Conversation, msg: Message, base: MessageInput, talkToPerson: boolean, leftEmail: boolean, once: Once): Promise<void> {
   const rules = await d.store.rules()
@@ -189,7 +189,7 @@ async function answer(d: PipelineDeps, conv: Conversation, msg: Message, base: M
   const capped = await once('capped', async () => (await d.pipeline.costUsd(conv.id)) * 100 >= rules.costCapCents)
 
   // 1. Clef understands while the knowledge is searched.
-  const [u, passages] = await Promise.all([
+  const [u, { asked, passages }] = await Promise.all([
     once<Understood>('understand', async () => {
       const [intent, area, mood, urgency] = await Promise.all([
         d.decide(MESSAGE_INTENT, base),
@@ -199,13 +199,13 @@ async function answer(d: PipelineDeps, conv: Conversation, msg: Message, base: M
       ])
       return { intent: choiceOf(intent), area: area && choiceOf(area), mood: choiceOf(mood), urgency: choiceOf(urgency) }
     }),
-    capped ? Promise.resolve<Passage[]>([]) : find(d, conv, base, company, once),
+    capped ? Promise.resolve<Found>({ passages: [] }) : find(d, conv, base, company, once),
   ])
   if (u.area !== conv.area || (u.mood && u.mood !== conv.mood))
     conv = await d.store.updateConversation(conv.id, { area: u.area ?? conv.area, mood: u.mood ?? conv.mood })
 
   // 2. Clef: do the passages answer it?
-  const answerable = capped || !passages.length ? null : await once('answerable', async () => choiceOf(await d.decide(ANSWERABLE, { ...base, passages })))
+  const answerable = capped || !passages.length ? null : await once('answerable', async () => choiceOf(await d.decide(ANSWERABLE, { ...base, asked, passages })))
   const known = answerable === 'yes' || answerable === 'partly'
   await d.pipeline.setMessageAnswers(
     msg.id,
@@ -249,7 +249,7 @@ async function answer(d: PipelineDeps, conv: Conversation, msg: Message, base: M
   })
 
   // 4. The LLM writes the one reply, 5. Clef checks it.
-  const sent = await reply(d, conv, msg, base, once, run, { company, judged: { ...u, answerable }, passages, docsUrl: rules.docsUrl, happened })
+  const sent = await reply(d, conv, msg, base, once, run, { company, asked, judged: { ...u, answerable }, passages, docsUrl: rules.docsUrl, happened })
   if (sent && happened.some((h) => h.what === 'ask_email' || h.what === 'ask_email_for_person')) await askedEmail(d, conv, once)
 
   if (closing) {
@@ -280,11 +280,13 @@ async function answer(d: PipelineDeps, conv: Conversation, msg: Message, base: M
     })
 }
 
+type Found = { asked?: string; passages: Passage[] }
+
 /** The passages for a message: searched with the visitor's own words and with a query the LLM writes from the conversation. */
-async function find(d: PipelineDeps, conv: Conversation, base: MessageInput, company: string, once: Once): Promise<Passage[]> {
+async function find(d: PipelineDeps, conv: Conversation, base: MessageInput, company: string, once: Once): Promise<Found> {
   const q = await once<Written>('query', () => d.write(searchPrompt({ company, history: base.history, text: base.text })))
   await once('cost:query', async () => d.pipeline.addCostUsd(conv.id, q.costUsd))
-  return once<Passage[]>('search', () => searchKnowledge(d, [base.text, q.text]))
+  return { asked: q.text, passages: await once<Passage[]>('search', () => searchKnowledge(d, [base.text, q.text])) }
 }
 
 /**
@@ -298,7 +300,7 @@ async function reply(
   base: MessageInput,
   once: Once,
   step: string,
-  about: { company: string; judged: Judged; passages: Passage[]; docsUrl: string | null; happened: Happened[] },
+  about: { company: string; asked?: string; judged: Judged; passages: Passage[]; docsUrl: string | null; happened: Happened[] },
 ): Promise<boolean> {
   const input = { ...about, tier: conv.tier, history: base.history, text: base.text, language: conv.language }
   const allowed = [...about.passages.map(({ ref, text }) => ({ ref, text })), { ref: 'FACTS', text: replyFacts(input).join('\n') }]

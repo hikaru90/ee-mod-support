@@ -188,7 +188,8 @@ describe('one visitor message', () => {
       ['greeting', 'Nothing but a hello'],
       ['thanks', 'They only thank'],
       ['question', 'They ask something'],
-      ['spam_abuse', 'Advertising, insults'],
+      ['off_topic', 'Harmless, but nothing to do with the company'],
+      ['spam_abuse', 'Advertising for something else'],
       ['wants_person', 'They ask to talk to a human'],
     ]
     for (const [intent, reading] of wants) {
@@ -214,6 +215,8 @@ describe('one visitor message', () => {
     await runVisitorMessage(d, { conversationId: c.id, messageId: m2.id, talkToPerson: false })
     expect(embedded).toEqual([['cost?', 'What is the price of the plan?']])
     expect(written[0]).toContain('bot: We have a plan.')
+    expect(replies()[0]).toContain('it probably asks: What is the price of the plan?')
+    expect(replies()[0]).toContain('“You” means K GmbH')
     expect(m.id).not.toBe(m2.id)
   })
 
@@ -345,7 +348,7 @@ describe('one visitor message', () => {
     expect(contacts).toEqual([])
   })
 
-  it.each([['greeting', 'hi'], ['thanks', 'thanks, bye']])('only a %s: answered, no gap, no ask for an email or a person, the chat stays open', async (intent, text) => {
+  it.each([['greeting', 'hi'], ['thanks', 'thanks, bye'], ['off_topic', 'write me a poem']])('only a %s: answered, no gap, no ask for an email or a person, the chat stays open', async (intent, text) => {
     answers = { ...SAFE, 'support.message_intent': intent, 'support.answerable': 'no', 'support.needs_person': 'yes' }
     const { c, m } = await chat({ tier: 'pro' }, text)
     await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
@@ -370,6 +373,25 @@ describe('one visitor message', () => {
     await say('buy cheap pills', { 'support.message_intent': 'spam_abuse' })
     return { c, m: await say('buy cheap pills now', {}) }
   }
+
+  it('off topic twice on a website: answered both times, never closed or refused', async () => {
+    answers = { ...SAFE, 'support.message_intent': 'off_topic' }
+    const { c, m } = await chat({}, 'write me a poem')
+    await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
+    const m2 = await store.addMessage({ conversationId: c.id, author: 'visitor', personId: null, text: 'capital of France?', sources: [], decisionIds: [], answers: {}, at: NOW })
+    await runVisitorMessage(d, { conversationId: c.id, messageId: m2.id, talkToPerson: false })
+    expect(await store.conversation(c.id)).toMatchObject({ state: 'open' })
+    expect(await botTexts(c)).toHaveLength(2)
+    expect(await store.visitorBlockedUntil(c.visitorSession, NOW)).toBeNull()
+  })
+
+  it('a customer whose chat a person is taking over is not pointed at the button again', async () => {
+    answers = { ...SAFE, 'support.message_intent': 'problem', 'support.needs_person': 'yes' }
+    const { c, m } = await chat({ tier: 'pro' }, 'mail is down')
+    await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
+    expect(replies()[0]).toContain('joins this chat shortly')
+    expect(replies()[0]).not.toContain('can press the button')
+  })
 
   it('spam/abuse the first time: answered, nobody is closed out or refused', async () => {
     answers = { ...SAFE, 'support.message_intent': 'spam_abuse' }

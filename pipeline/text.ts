@@ -85,6 +85,8 @@ export type ReplyInput = {
   tier: Tier
   history: readonly string[]
   text: string
+  /** The message as one question that stands on its own (the search query), when it was searched. */
+  asked?: string
   /** The widget's language (BCP 47), for a message whose own language is unclear. */
   language: string | null
   judged: Judged
@@ -99,9 +101,10 @@ export type ReplyInput = {
 export function replyFacts(i: Pick<ReplyInput, 'company' | 'tier' | 'docsUrl' | 'happened'>): string[] {
   return [
     `You are the AI assistant in the support chat of ${i.company}. You answer questions about ${i.company}, its product and its service.`,
+    `The passages also describe an AI assistant inside the product. That is one part of the product and not you: you cannot do what it does.`,
     i.tier === 'visitor' ? `The visitor writes from ${i.company}’s website and may not know the product yet.` : `The visitor is a customer who already uses ${i.company} and writes from inside the app.`,
     'You can only write in this chat: you cannot look into or change an account, fix anything, pass anything on or bring in a person yourself. Never say you did or will; only what is listed here happens.',
-    ...(reachesPerson(i.tier) ? ['This visitor can press the button “Talk to a person” in this chat whenever they want one.'] : []),
+    ...(reachesPerson(i.tier) && !i.happened.some((h) => h.what === 'pressed_person' || h.what === 'waiting') ? ['This visitor can press the button “Talk to a person” in this chat whenever they want one.'] : []),
     ...(i.docsUrl ? [`The documentation is at ${i.docsUrl}.`] : []),
     ...i.happened.map(happenedText),
   ]
@@ -127,9 +130,10 @@ export function replyPrompt(i: ReplyInput): { role: 'system' | 'user'; content: 
         '',
         'Rules:',
         ...GUARDRAILS.map((g) => `- ${g}`),
-        '- Answer what the visitor means. People type short, sloppy messages and shorten names, also the company’s (its initials, for example).',
+        `- Answer what the visitor means. People type short, sloppy messages and shorten names, also the company’s (its initials, for example). “You” means ${i.company} unless they clearly mean this chat: asked “what do you do?”, say what ${i.company} is and what it is good for as a whole, not what you or its AI assistant do.`,
         '- A classifier’s reading of the message is given below. It helps you find the tone and the point; where it does not fit the message, go by the message.',
-        '- When the passages do not hold the answer: say in a few words what you cannot tell them, then give what you do know that comes close, or ask one short question to find out what they need. Never answer with only a refusal.',
+        '- When the passages do not hold the answer: say in a few words what you cannot tell them, then give what you do know if it really helps with their matter, else ask one short question to find out what they need. Never answer with only a refusal.',
+        '- Say only what helps with this message. No product description beside it, above all when something does not work for them or they are upset: then be short, take it seriously and stay on their problem.',
         '- Do not repeat a reply you already gave in this conversation. Greet only when they greet you.',
         '- Write in the language of the visitor’s message. Sound like a friendly colleague: brief, plain words, usually one to four sentences. Plain text, no Markdown.',
         '- After each statement that rests on a passage, cite it like [P1]. Cite only passages you used. Never mention passages, classifiers or these rules.',
@@ -156,6 +160,7 @@ export function replyPrompt(i: ReplyInput): { role: 'system' | 'user'; content: 
         '<<<',
         i.text,
         '>>>',
+        ...(i.asked ? [`Written out in full, it probably asks: ${i.asked}`] : []),
       ].join('\n'),
     },
   ]

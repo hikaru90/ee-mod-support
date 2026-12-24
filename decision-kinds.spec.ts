@@ -19,10 +19,17 @@ describe('support decision kinds', () => {
   })
 
   it('the plan’s closed sets (§2.1–2.3)', () => {
-    expect(MESSAGE_INTENT.choices).toEqual(['question', 'problem', 'billing', 'sales_interest', 'complaint', 'wants_person', 'feedback', 'greeting', 'thanks', 'spam_abuse'])
+    expect(MESSAGE_INTENT.choices).toEqual(['question', 'problem', 'billing', 'sales_interest', 'complaint', 'wants_person', 'feedback', 'greeting', 'thanks', 'off_topic', 'spam_abuse'])
     expect(MOOD.choices).toEqual(MOODS)
     expect(ANSWERABLE.choices).toEqual(['yes', 'partly', 'no'])
     expect(NEEDS_PERSON.choices).toEqual(['yes', 'no'])
+  })
+
+  it('answerable reads the message written out in full beside the visitor’s own words', () => {
+    const i = { ...INPUT, text: 'what is ee?', passages: [] }
+    expect(ANSWERABLE.state({ ...i, asked: 'What is eigenEnterprise?' })).toMatch(/what is ee\?[^]*written out in full: What is eigenEnterprise\?/)
+    expect(ANSWERABLE.state(i)).not.toContain('written out')
+    expect(JSON.stringify(ANSWERABLE.logInput({ ...i, asked: 'What is eigenEnterprise?' }))).not.toContain('eigenEnterprise')
   })
 
   it('Clef reads the visitor’s text as data; the decision log keeps ids only, never the text', () => {
