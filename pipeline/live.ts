@@ -19,8 +19,7 @@ import {
 } from 'eigen-sdk/official'
 import { parseColor } from 'eigen-sdk/official/brand-theme'
 import { supportFeed } from '../feed'
-import { boundSupportContext } from '../live'
-import { PgSupportStore } from '../db-store'
+import { boundSupportContext, supportStore } from '../live'
 import type { DriveFolders } from '../tools'
 import { SUPPORT_AI_SLOTS, SUPPORT_MODULE_ID, SUPPORT_PAGE } from '../types'
 import type { PipelineDeps, SourceDoc } from './deps'
@@ -210,7 +209,7 @@ export async function pipelineDeps(): Promise<PipelineDeps> {
   const origin = () => hubServices(ctx).origin()
   return {
     now: () => new Date(),
-    store: new PgSupportStore(ctx.data.db()),
+    store: supportStore(ctx),
     pipeline: new PgPipelineStore(ctx.data.db()),
     decide: async (kind, input) => asOwner(ctx, (requestedBy) => decisionsOf(ctx).decide(kind, input, { requestedBy })),
     write: async (messages) => {

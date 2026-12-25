@@ -14,6 +14,7 @@
  * served by the instance (the page's JS can't read it). The pass rides in the frame's and the look's
  * URL (the server checks it to know who may frame the chat; it is a signed statement, not a secret);
  * the chat itself takes the pass, name and email only by postMessage, only to the instance's origin.
+ * The chat speaks the language of the page's <html lang>, and follows it when it changes.
  * No framework, no dependencies.
  */
 ;(function () {
@@ -37,7 +38,6 @@
   window.__eeSupportWidget = true
 
   var ICONS = {
-    chat: 'M4 5h16v11H8l-4 4z',
     help: 'M12 3a9 9 0 100 18 9 9 0 000-18zm0 13.5a1.1 1.1 0 110 2.2 1.1 1.1 0 010-2.2zM12 6.5a3.2 3.2 0 00-3.2 3.2h2a1.2 1.2 0 112.4 0c0 1.2-2.2 1.3-2.2 3.6h2c0-1.6 2.2-1.9 2.2-3.6A3.2 3.2 0 0012 6.5z',
     sparkle: 'M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2z',
   }
@@ -63,11 +63,11 @@
   root.appendChild(frameBox)
   root.appendChild(button)
 
-  // In an instance the launcher is a small speech bubble of white glass, no disc and no brand colour
-  // (owner 2026-12-23): a soft shadow, the glass (blurs the page behind it), then its hairline border and three dots.
+  // The chat launcher is a small speech bubble of white glass, no disc and no brand colour (owner
+  // 2026-12-23 in instances, 2026-12-25 on websites too): a soft shadow, the glass (blurs the page behind it), then its hairline border and three dots.
   var SHAPE = 'M24 .25H12C4 .25 .25 4 .25 11V15C.25 22 4 25.75 12 25.75H24.5L28 29.2Q29.2 30.2 29.2 28.8V25.1C33.6 23.9 35.75 20.5 35.75 15V11C35.75 4 32 .25 24 .25Z'
   function glassCss(side) {
-    return '.launcher{bottom:14px;' + side + ':14px;width:49px;height:49px;border-radius:17px;background:none;box-shadow:none;touch-action:none}' +
+    return '.launcher{bottom:14px;' + side + ':14px;width:49px;height:49px;border-radius:17px;background:none;box-shadow:none}' +
     '.launcher:focus-visible{outline-color:#71717a;outline-offset:0}' +
     '.launcher svg,.glass{position:absolute;left:2px;top:6px;width:45px;height:37.5px;overflow:visible}' +
     '.launcher .shadow{top:8px;fill:#000;opacity:.18;filter:blur(4px)}' +
@@ -75,8 +75,10 @@
     '.glass{width:36px;height:30px;transform:scale(1.25);transform-origin:0 0;clip-path:path("' + SHAPE + '");background:linear-gradient(160deg,rgba(255,255,255,.92),rgba(255,255,255,.7));-webkit-backdrop-filter:blur(7px) saturate(1.5);backdrop-filter:blur(7px) saturate(1.5);transition:background-color .15s}' +
     '.launcher:hover .glass{background-color:rgba(255,255,255,.6)}' +
     '.launcher .rim{fill:none;stroke:#000;stroke-opacity:.1;stroke-width:.5}' +
-    '.launcher .rim circle{fill:#000;fill-opacity:.2;stroke:none}' +
-    '.launcher.gone{visibility:hidden}' +
+    '.launcher .rim circle{fill:#000;fill-opacity:.2;stroke:none}'
+  }
+  function inAppCss() {
+    return '.launcher{touch-action:none}.launcher.gone{visibility:hidden}' +
     '.panel{border-radius:20px;overflow:hidden;background:rgba(242,242,242,.97);-webkit-backdrop-filter:blur(24px) saturate(1.5);backdrop-filter:blur(24px) saturate(1.5);box-shadow:0 0 0 .5px rgba(0,0,0,.1),0 2px 6px rgba(0,0,0,.05),0 16px 48px rgba(0,0,0,.16)}' +
     '.panel.dark{background:rgba(29,40,51,.97);box-shadow:0 0 0 .5px rgba(255,255,255,.14),0 16px 48px rgba(0,0,0,.4)}' +
     // The chat keeps its final size, pinned to the corner the panel grows from: growing only uncovers it.
@@ -122,6 +124,7 @@
 
   var side = 'right'
   function draw(look) {
+    var glass = movable || look.launcherIcon === 'chat'
     var accent = look.accentColor && HEX.test(look.accentColor) ? look.accentColor : '#2f5d50'
     var radius = Math.max(0, Math.min(32, Number(look.radius) || 16))
     side = look.position === 'bottom-left' ? 'left' : 'right'
@@ -135,23 +138,30 @@
       '.panel iframe{border:0;width:100%;height:100%;display:block}' +
       // Over the chat page's header (public/chat-page.ts), left of its close button.
       '.grip{position:absolute;top:0;left:0;right:52px;height:48px;cursor:grab;touch-action:none}' +
-      (movable ? glassCss(side) : '') +
+      (glass ? glassCss(side) : '') +
+      (movable ? inAppCss() : glass ? '.panel{bottom:76px;' + side + ':16px}' : '') +
       '@media ' + FULL + '{.panel{left:0!important;right:0!important;top:0!important;bottom:0!important;width:100%!important;height:100%!important;border-radius:0;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}.grip{display:none}' + (movable ? '.panel iframe{inset:0!important;width:100%!important;height:100%!important;padding:inherit;box-sizing:border-box}.x{top:calc(env(safe-area-inset-top) + 8px)}' : '') + (menuOnPhones ? '.launcher{display:none}' : '') + '}'
     while (button.firstChild) button.removeChild(button.firstChild)
-    if (movable) glassBubble()
-    else svg(button, { viewBox: '0 0 24 24' }, [['path', { d: ICONS[look.launcherIcon] || ICONS.chat }]])
+    if (glass) glassBubble()
+    else svg(button, { viewBox: '0 0 24 24' }, [['path', { d: ICONS[look.launcherIcon] }]])
     button.setAttribute('aria-label', String(look.botName || 'Chat'))
   }
 
   function loadChat() {
     if (frame) return
     frame = document.createElement('iframe')
-    frame.src = base + '/chat' + qs + '&lang=' + encodeURIComponent(lang)
+    frame.src = base + '/chat' + qs + '&lang=' + encodeURIComponent(pageLang())
     frame.title = button.getAttribute('aria-label') || 'Chat'
     frame.setAttribute('allow', 'clipboard-write')
     frameBox.insertBefore(frame, frameBox.firstChild)
   }
-  var lang = document.documentElement.lang || navigator.language || ''
+  /** The chat speaks the page's language: its <html lang>, now (a website may switch without a reload). */
+  function pageLang() {
+    return document.documentElement.lang || navigator.language || ''
+  }
+  new MutationObserver(function () {
+    if (frame) frame.contentWindow.postMessage({ type: 'ee-support:lang', lang: pageLang() }, instance)
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] })
   var chat = movable ? inApp() : onWebsite()
 
   /** A website: the launcher stays in its corner and shows or hides the chat above it. */
@@ -191,7 +201,7 @@
     var x = document.createElement('button')
     x.type = 'button'
     x.className = 'x'
-    x.setAttribute('aria-label', /^de/i.test(lang) ? 'Chat schließen' : 'Close the chat')
+    x.setAttribute('aria-label', /^de/i.test(pageLang()) ? 'Chat schließen' : 'Close the chat')
     svg(x, { viewBox: '0 0 16 16' }, [['path', { d: 'M3.5 3.5l9 9M12.5 3.5l-9 9' }]])
     var wait = document.createElement('div')
     wait.className = 'wait'
@@ -485,6 +495,7 @@
     if (!d || typeof d.type !== 'string') return
     if (d.type === 'ee-support:ready') {
       frame.contentWindow.postMessage({ type: 'ee-support:visitor', pass: pass, name: name, email: email }, instance)
+      frame.contentWindow.postMessage({ type: 'ee-support:lang', lang: pageLang() }, instance)
       chat.ready()
     } else if (d.type === 'ee-support:close') chat.close(true)
   })

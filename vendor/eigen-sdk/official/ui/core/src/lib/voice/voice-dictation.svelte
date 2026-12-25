@@ -52,6 +52,7 @@
     active = $bindable(false),
     testid = 'voice',
     size = 'default',
+    micVariant = 'ghost',
     onclose,
     class: className = '',
   }: {
@@ -64,6 +65,8 @@
     testid?: string
     /** `compact` (28px controls) sits inside a field (`./dictation-field.svelte`). */
     size?: 'default' | 'compact'
+    /** The idle mic's look: `secondary` is the lit button (the chat composer's control row). */
+    micVariant?: 'ghost' | 'secondary'
     /** The bar closed and the row is the box's again (not called when the box unmounts). */
     onclose?: () => void
     class?: string
@@ -142,9 +145,9 @@
     if (enabled) node.focus({ preventScroll: true })
   }
 
-  const box = $derived(size === 'compact' ? 'size-7' : 'size-8')
+  const box = $derived(size === 'compact' ? 'size-7' : 'size-(--button-h)')
   const iconButton = $derived(
-    `grid ${box} shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:opacity-40`,
+    `grid ${box} shrink-0 cursor-pointer place-items-center rounded-(--button-radius) text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:opacity-40`,
   )
   // The same control as a shadcn Button (the variant draws shape + hover); iconButton stays for the
   // buttons that need use:focusOnMount, which a component cannot take.
@@ -176,9 +179,9 @@
 
 {#if !showBar}
   <Button
-    variant="ghost"
+    variant={micVariant}
     size="icon"
-    class="{iconControl} {className}"
+    class="{micVariant === 'ghost' ? iconControl : 'shrink-0 aria-disabled:cursor-not-allowed aria-disabled:opacity-40'} {className}"
     disabled={disabled || view.phase === 'starting'}
     aria-disabled={unavailable ? 'true' : undefined}
     aria-label={m.voice_dictate()}
@@ -254,7 +257,7 @@
       <button
         type="button"
         use:focusOnMount
-        class="flex {box} shrink-0 cursor-pointer items-center justify-center rounded-md bg-primary text-primary-foreground hover:bg-primary/90"
+        class="flex {box} shrink-0 cursor-pointer items-center justify-center rounded-(--button-radius) bg-primary text-primary-foreground hover:bg-primary/90"
         aria-label={m.voice_done_transcribe()}
         title={m.voice_done_transcribe()}
         data-testid="{testid}-send"

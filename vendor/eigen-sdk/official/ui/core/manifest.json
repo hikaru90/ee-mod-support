@@ -1,6 +1,6 @@
 {
   "$comment": "Written by the core's scripts/sdk-vendor.mjs: the core sources the UI kit reaches, copied with $lib rewritten to relative paths. Never edit; re-vendor.",
-  "commit": "dbc4be96ba81c4a14aaef5040a6d4e190738064a",
+  "commit": "820f4242efcaa065680d018a102b1f4d29716716",
   "files": [
     {
       "path": "official/ui/core/contracts/official-module.ts",
@@ -10,7 +10,7 @@
     {
       "path": "official/ui/core/src/lib/access/capabilities.ts",
       "source": "src/lib/access/capabilities.ts",
-      "sha256": "7d5d087a259d489e6fa3fa90d89b7094b53b027210661d9393f561656a50a07f"
+      "sha256": "4cb3f35aa44a22f6789fb60239863a2618fcdd0249cf06a82a6c87916ba6eb8e"
     },
     {
       "path": "official/ui/core/src/lib/ai-usage/billing.ts",
@@ -155,17 +155,17 @@
     {
       "path": "official/ui/core/src/lib/components/page/page-header.svelte",
       "source": "src/lib/components/page/page-header.svelte",
-      "sha256": "2b79d042a2a288f30f36a1aa70e483544433e757f237e3c03534e626dce9b65c"
+      "sha256": "1e353791d63ab23a2eea6eab5bfa611000c614f729bd92848a01c42c85bd6935"
     },
     {
       "path": "official/ui/core/src/lib/components/page/page-title.svelte",
       "source": "src/lib/components/page/page-title.svelte",
-      "sha256": "117f47aabd29b93e175c3c607b531af4007593c596016defb8c9c36cbfb2213a"
+      "sha256": "9456c2f8daaee2709625b6d7921e2e4a98b87e965b051918328b8704a0f5fe9d"
     },
     {
       "path": "official/ui/core/src/lib/components/page/pill-tabs.svelte",
       "source": "src/lib/components/page/pill-tabs.svelte",
-      "sha256": "ef50f099df6a42bcef7dc713bef3beabfdf70681e4208a64cdf940fda699e289"
+      "sha256": "c862329dfb51e73ad4e8b5a91bb412fceb696fae3d01b5466c83dddb0520fbb2"
     },
     {
       "path": "official/ui/core/src/lib/components/page/public-frame.svelte",
@@ -1090,7 +1090,7 @@
     {
       "path": "official/ui/core/src/lib/components/ui/kbd/kbd.svelte",
       "source": "src/lib/components/ui/kbd/kbd.svelte",
-      "sha256": "5757422db21a999a4b045aca6ff4c5ea1e156d1a363b3876960e565768910168"
+      "sha256": "f7c5059055d8e056ee6597393ec70c15f8544064988769c1ba89116b59a4bb89"
     },
     {
       "path": "official/ui/core/src/lib/components/ui/label/index.ts",
@@ -1690,7 +1690,7 @@
     {
       "path": "official/ui/core/src/lib/shell/module-icon.ts",
       "source": "src/lib/shell/module-icon.ts",
-      "sha256": "33f668d92eada2f00e016707ce259eaf5e8cffe04ea23f09bf4d46cfa762af15"
+      "sha256": "bcf5ec4f7dcee5a742097be27cb1bb76ac787d0e41888c2363d44aea14074cb4"
     },
     {
       "path": "official/ui/core/src/lib/shell/module-tone.ts",
@@ -1780,7 +1780,7 @@
     {
       "path": "official/ui/core/src/lib/voice/voice-dictation.svelte",
       "source": "src/lib/voice/voice-dictation.svelte",
-      "sha256": "b4da79bb598b650edede2882bc469623103719d3131a3a993dc882b22e7555b1"
+      "sha256": "a3c5c578ba54eef9c93035af934f395c02c763156725bcf42e22cf5b28a17238"
     },
     {
       "path": "official/ui/core/src/lib/voice/voice-failure-message.ts",

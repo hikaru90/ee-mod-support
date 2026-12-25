@@ -5,9 +5,10 @@ import { cachedPassKeys } from './public/pass'
 // The pipeline stream implements the default export (pipeline/index.ts, the agreed interface).
 import onVisitorMessage, { onVisitorConsent } from './pipeline'
 import { randomBytes } from 'node:crypto'
-import { aiReadinessOf, backgroundOf, hubServices, type OfficialModuleContext } from 'eigen-sdk/official'
+import { aiReadinessOf, backgroundOf, hubServices, liveOf, type OfficialModuleContext } from 'eigen-sdk/official'
+import { announcingStore } from './announce'
 import { PgSupportStore } from './db-store'
-import { SUPPORT_AI_SLOTS } from './types'
+import { SUPPORT_AI_SLOTS, type SupportStore } from './types'
 import { supportFeed } from './feed'
 import { knowledgeDue } from './pipeline/chores'
 import { fileDeskAnswer } from './pipeline/desk-answers'
@@ -47,11 +48,14 @@ function wired(): OfficialModuleContext {
   return bound
 }
 
+/** The module's store; the open desks follow what is written through it (announce.ts). */
+export const supportStore = (ctx: OfficialModuleContext): SupportStore => announcingStore(new PgSupportStore(ctx.data.db()), () => liveOf(ctx).changed())
+
 export async function supportDeps(): Promise<SupportDeps> {
   const ctx = wired()
   return {
     now: () => new Date(),
-    store: new PgSupportStore(ctx.data.db()),
+    store: supportStore(ctx),
     emit: (type, payload) => ctx.events.emit(type, payload),
     // Public (the widget line's data-site): random, unguessable enough to keep sites apart, not a secret.
     newSiteId: () => `site_${randomBytes(9).toString('base64url')}`,

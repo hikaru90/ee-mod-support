@@ -20,7 +20,7 @@ const inScope = (who?: string): string => {
 let ctx: OfficialModuleContext
 let mailed: unknown[]
 let configured: boolean
-vi.mock('../live', () => ({ boundSupportContext: () => ctx }))
+vi.mock('../live', () => ({ boundSupportContext: () => ctx, supportStore: () => ({}) }))
 
 beforeEach(() => {
   mailed = []

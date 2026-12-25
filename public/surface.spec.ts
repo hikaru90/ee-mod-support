@@ -302,6 +302,23 @@ describe('support public surface', () => {
     expect(text).toContain('event: closed')
   })
 
+  it('events: a page that was not connected gets what it missed first', async () => {
+    await call('POST', '/api/messages', { body: { text: 'Hi' } })
+    const [c] = await store.conversations({ limit: 1 })
+    const [first] = await store.messages(c.id)
+    await store.addMessage({ conversationId: c.id, author: 'person', personId: 'anna', text: 'Anna here', sources: [], decisionIds: [], answers: {}, at: new Date(NOW.getTime() + 1000) })
+    const route = surface.routes.find((r) => r.pattern === '/api/events')!
+    const url = new URL(`https://os.k.de/pub/support/api/events?site=site_1&after=${first.id}`)
+    const gone = new AbortController()
+    const res = (await route.handlers.GET!({ url, params: {}, request: new Request(url, { headers: { [VISITOR_HEADER]: TOKEN }, signal: gone.signal }), visitor: { visitorToken: TOKEN } } as never)) as Response
+    const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
+    let text = ''
+    while (!text.includes('Anna here')) text += (await reader.read()).value
+    expect(text).toContain('"authorName":"Anna"')
+    expect(text).not.toContain('"text":"Hi"')
+    gone.abort()
+  })
+
   it('the chat page is self-contained with a strict CSP and no frame-ancestors of its own', async () => {
     const res = await call('GET', '/chat')
     const html = await res.text()

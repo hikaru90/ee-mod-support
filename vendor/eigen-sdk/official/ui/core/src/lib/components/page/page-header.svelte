@@ -13,7 +13,7 @@
    * button (owner 2026-12-22). Every area page in the shell uses it. `part` (the area's
    * module id) puts the part's mark — its icon on its website colour — next
    * to the title, as on the dashboard's module cards. `lead` is an area's
-   * primary switch (Email's Mailbox | Studio), in the title row right after the
+   * primary switch, in the title row right after the
    * title (owner 2026-12-22); the tabs follow on their own row in the same pill track as
    * every other set of tabs (owner 2026-12-20: one tab style, no underlines).
    */

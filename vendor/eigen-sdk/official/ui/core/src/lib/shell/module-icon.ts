@@ -14,6 +14,7 @@ import Mail from '@lucide/svelte/icons/mail'
 import MessagesSquare from '@lucide/svelte/icons/messages-square'
 import Palette from '@lucide/svelte/icons/palette'
 import Search from '@lucide/svelte/icons/search'
+import Send from '@lucide/svelte/icons/send'
 import Settings from '@lucide/svelte/icons/settings'
 import ShieldCheck from '@lucide/svelte/icons/shield-check'
 import Sparkles from '@lucide/svelte/icons/sparkles'
@@ -53,6 +54,7 @@ export const CORE_ICONS: Record<string, Component> = {
   // Not modules, but areas with a page header (their mark).
   assistant: Sparkles,
   security: ShieldCheck,
+  'email-studio': Send,
 }
 
 /** The core's icons plus each official module's from its published shell contribution (icon null: the box). */

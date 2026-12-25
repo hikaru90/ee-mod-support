@@ -4,6 +4,8 @@ import { defineMessages, type Locale } from 'eigen-sdk/official'
 export const visitorMessages = defineMessages('support', {
   en: {
     visitor_title: 'Chat',
+    visitor_bot_name: 'Assistant',
+    visitor_greeting: 'Hi! How can we help?',
     visitor_close: 'Close the chat',
     visitor_privacy: 'This chat is answered by AI from what we publish. We keep chats for {months} months, then delete them. Please don’t share passwords or card numbers.',
     visitor_placeholder: 'Write a message…',
@@ -27,6 +29,8 @@ export const visitorMessages = defineMessages('support', {
   },
   de: {
     visitor_title: 'Chat',
+    visitor_bot_name: 'Assistent',
+    visitor_greeting: 'Hallo! Wie können wir helfen?',
     visitor_close: 'Chat schließen',
     visitor_privacy: 'Diesen Chat beantwortet eine KI aus dem, was wir veröffentlichen. Wir bewahren Chats {months} Monate auf und löschen sie dann. Bitte teile keine Passwörter oder Kartennummern.',
     visitor_placeholder: 'Nachricht schreiben…',

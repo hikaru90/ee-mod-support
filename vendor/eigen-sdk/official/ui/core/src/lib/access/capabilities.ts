@@ -27,7 +27,7 @@ export const CAPABILITIES = [
   'updates.manage',
   /** Settings → Security: the checks of this server, running them and accepting a finding. */
   'security.manage',
-  /** Settings → Plugins: switching plugins on and off. */
+  /** Settings → Modules: switching plugins on and off. */
   'modules.manage',
   /** The Website module's pages (/m/website/**). */
   'website.manage',

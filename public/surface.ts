@@ -22,7 +22,7 @@ import { tierOfPlan, verifyPass, type PassKeys, type SupportPass } from './pass'
  *   POST /api/messages?site=…       a visitor message: stored, then the answering pipeline runs (not awaited)
  *   POST /api/person?site=…         "Talk to a person": pro only, 403 otherwise
  *   POST /api/email?site=…          the visitor leaves an email, after the consent line (consent: true)
- *   GET  /api/events?site=…         server-sent events of the open chat (feed.ts)
+ *   GET  /api/events?site=…&after=… server-sent events of the open chat (feed.ts); first the messages after the one named
  *   GET  /static/widget.js          the loader (client/widget.js)
  *
  * The visitor is data, never a principal with rights: nothing here reaches a registry tool. The
@@ -400,7 +400,8 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
             const { d, site, token, locale } = call
             const c = await d.store.openConversationOf(site.id, visitorSessionOf(token))
             if (!c) return fail(409, 'pub_write_first', locale)
-            return sseResponse(event.request.signal, (send, close) => {
+            const after = event.url.searchParams.get('after')
+            return sseResponse(event.request.signal, async (send, close) => {
               let off = () => {}
               const ping = setInterval(() => send({ event: 'ping', data: '' }), SSE_PING_MS)
               const end = () => {
@@ -413,6 +414,13 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
                 if (e.type === 'closed') end()
               })
               event.request.signal.addEventListener('abort', end, { once: true })
+              // What was written while the page was not connected (it shows each message once, by its id).
+              if (after) {
+                const all = await d.store.messages(c.id)
+                const missed = all.slice(all.findIndex((m) => m.id === after) + 1)
+                const names = await namesOf(d, missed, c)
+                for (const m of missed) send({ event: 'message', data: JSON.stringify({ type: 'message', ...visitorMessageWire(m, names) }) })
+              }
             })
           },
         },

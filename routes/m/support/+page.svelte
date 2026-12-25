@@ -44,6 +44,21 @@
     fileAnswer: () => m.support_attempted_file(),
   } as const
 
+  /** The chat opens at its newest message and stays there while new ones arrive, unless someone reads further up. */
+  function followNewest(list: HTMLElement) {
+    const toEnd = () => (list.scrollTop = list.scrollHeight)
+    let atEnd = true
+    const onScroll = () => (atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 48)
+    toEnd()
+    list.addEventListener('scroll', onScroll, { passive: true })
+    const seen = new MutationObserver(() => atEnd && toEnd())
+    seen.observe(list, { childList: true })
+    return () => {
+      seen.disconnect()
+      list.removeEventListener('scroll', onScroll)
+    }
+  }
+
   const when = (iso: string) => new Date(iso).toLocaleString(uiLocale(), { dateStyle: 'short', timeStyle: 'short' })
   /** Today: the time; otherwise the date (the list's right edge). */
   const short = (iso: string) => {
@@ -355,7 +370,8 @@
         <div class="shrink-0 border-b border-border px-5 py-4 @5xl:hidden">{@render details(c)}</div>
       {/if}
 
-      <ol class="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-4 sm:px-5" data-testid="support-messages">
+      {#key c.id}
+      <ol {@attach followNewest} class="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-4 sm:px-5" data-testid="support-messages">
         {#each opened.messages as msg (msg.id)}
           <li class="flex gap-3" data-author={msg.author}>
             {#if msg.author === 'bot'}
@@ -390,6 +406,7 @@
           </li>
         {/each}
       </ol>
+      {/key}
 
       <footer class="shrink-0 border-t border-border px-3 py-3 sm:px-5">
         {#if mine}

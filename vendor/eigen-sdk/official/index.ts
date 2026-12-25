@@ -110,3 +110,5 @@ export * from './reader-locale'
 export * from './archive'
 // ── business ledger (appended, coreApi 1.21.0): the sealed archive and the tamper-proof ledger for the module that keeps the books (ctx.books) ──
 export * from './books'
+// ── live pages (appended, coreApi 1.25.0): open pages of a module follow what changes (ctx.live) ──
+export * from './live'

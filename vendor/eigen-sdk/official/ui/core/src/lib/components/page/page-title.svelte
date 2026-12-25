@@ -16,7 +16,7 @@
    *
    * `part` (the area's module id) shows the part's mark — its icon on its website colour;
    * `muted` greys it (a switched-off module). A status pill follows the title only while the part is off (never for
-   * "on"), then `lead`, an area's primary switch (Email's Mailbox | Studio); `actions` sit at the row's right end. On a
+   * "on"), then `lead`, an area's primary switch; `actions` sit at the row's right end. On a
    * narrow pane the actions wrap under the title instead of being clipped. No "?" (owner 2026-12-22): a page that needs
    * explaining gets a better page, not a help button.
    */

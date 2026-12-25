@@ -1238,3 +1238,11 @@ export function memoryBooks(people: Array<BooksActor & { admin: boolean }>): Hos
     },
   }
 }
+
+// ── live pages (appended, coreApi 1.25.0): which modules said that something changed (ctx.live) ──
+import type { HostLive } from './live'
+
+export function memoryLive(): HostLive & { changes: string[] } {
+  const changes: string[] = []
+  return { changes, changed: async (moduleId) => void changes.push(moduleId) }
+}

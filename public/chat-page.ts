@@ -1,6 +1,6 @@
 import type { Locale } from 'eigen-sdk/official'
-import type { Site } from '../types'
-import { visitorStrings } from './messages'
+import { DEFAULT_STYLE, type Site, type Style } from '../types'
+import { visitorMessages, visitorStrings } from './messages'
 
 /**
  * The public chat page the widget frames (plan/phase-support.md §3.1): one self-contained HTML
@@ -48,6 +48,18 @@ export function chatPageCsp(nonce: string): string {
   ].join('; ')
 }
 
+/**
+ * What the chat says in one language: every string, and the bot's name and greeting. A site that still
+ * has the ones it started with greets in the visitor's language; the company's own words stay as written.
+ */
+function textsIn(locale: Locale, s: Style, retentionMonths: number) {
+  return {
+    strings: visitorStrings(locale, retentionMonths),
+    botName: s.botName === DEFAULT_STYLE.botName ? visitorMessages.t('visitor_bot_name', locale) : s.botName,
+    greeting: s.greeting === DEFAULT_STYLE.greeting ? visitorMessages.t('visitor_greeting', locale) : s.greeting,
+  }
+}
+
 export function renderChatPage({ site, parents, locale, retentionMonths, nonce }: ChatPageInput): string {
   if (!/^[A-Za-z0-9+/=]{16,}$/.test(nonce)) throw new Error('support: the chat page needs a base64 nonce')
   const s = site.style
@@ -56,15 +68,14 @@ export function renderChatPage({ site, parents, locale, retentionMonths, nonce }
   const fg = color('textColor', s.textColor)
   const radius = Number.isFinite(s.radius) ? Math.max(0, Math.min(32, Math.round(s.radius))) : 16
   const avatar = s.botAvatarUrl && URL_RE.test(s.botAvatarUrl) ? s.botAvatarUrl : null
+  const texts = { en: textsIn('en', s, retentionMonths), de: textsIn('de', s, retentionMonths) }
   const config = {
     site: site.id,
     // instances: the chat starts only with a pass from an allowed parent (no anonymous chat there).
     instances: site.kind === 'instances',
     parents,
-    strings: visitorStrings(locale, retentionMonths),
-    botName: s.botName,
+    texts,
     botAvatarUrl: avatar,
-    greeting: s.greeting,
     suggested: s.suggestedQuestions,
   }
   // Inside an eigenEnterprise instance the chat is part of the app (owner 2026-12-23): its own look (APP_CSS),
@@ -87,7 +98,7 @@ export function renderChatPage({ site, parents, locale, retentionMonths, nonce }
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="${escapeHtml(chatPageCsp(nonce))}">
 <meta name="referrer" content="no-referrer">
-<title>${escapeHtml(s.botName)}</title>
+<title>${escapeHtml(texts[locale].botName)}</title>
 <style nonce="${nonce}">
 :root{--accent:#2f5d50;--on-accent:#fff;--bg:#ffffff;--fg:#1d1d1f;--muted:#6b6b70;--line:#e4e4e7;--bubble:#f2f2f4;--radius:16px;color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root{--bg:#18181b;--fg:#f4f4f5;--muted:#a1a1aa;--line:#2e2e33;--bubble:#26262b}}
@@ -220,7 +231,9 @@ const APP_CSS = `@font-face{font-family:Inter;font-weight:400;font-display:swap;
 const PAGE_SCRIPT = String.raw`(() => {
 'use strict'
 const cfg = JSON.parse(document.getElementById('cfg').textContent)
-const S = cfg.strings
+// The language's own words (cfg.texts); speak() switches them when the page around the chat does.
+let T = cfg.texts[document.documentElement.lang]
+let S = T.strings
 const base = location.pathname.replace(/\/chat$/, '')
 let pass = null
 let person = null
@@ -238,18 +251,34 @@ let canTalk = false
 let streaming = null
 let privacyShown = false
 
-$('title').textContent = cfg.botName
 if (cfg.botAvatarUrl) { $('avatar').src = cfg.botAvatarUrl; $('avatar').hidden = false }
-$('close').setAttribute('aria-label', S.visitor_close)
-if (cfg.instances) $('send').setAttribute('aria-label', S.visitor_send)
-else $('send').textContent = S.visitor_send
-$('text').placeholder = S.visitor_placeholder
-$('text').setAttribute('aria-label', S.visitor_placeholder)
-$('person').textContent = S.visitor_talk_to_person
-$('email-open').textContent = S.visitor_email_offer
-$('email').placeholder = S.visitor_email_placeholder
-$('email-save').textContent = S.visitor_email_save
-$('email-consent').textContent = S.visitor_email_consent
+function label() {
+  document.title = T.botName
+  $('title').textContent = T.botName
+  $('close').setAttribute('aria-label', S.visitor_close)
+  if (cfg.instances) $('send').setAttribute('aria-label', S.visitor_send)
+  else $('send').textContent = S.visitor_send
+  $('text').placeholder = S.visitor_placeholder
+  $('text').setAttribute('aria-label', S.visitor_placeholder)
+  $('person').textContent = S.visitor_talk_to_person
+  $('email-open').textContent = S.visitor_email_offer
+  $('email').placeholder = S.visitor_email_placeholder
+  $('email-save').textContent = S.visitor_email_save
+  $('email-consent').textContent = S.visitor_email_consent
+  for (const n of log.querySelectorAll('.bot>.who')) n.textContent = T.botName
+  if ($('greeting')) $('greeting').lastChild.data = T.greeting
+  if ($('privacy')) $('privacy').textContent = S.visitor_privacy
+}
+label()
+/** The page's language changed: the chat's own words follow, what was written stays. */
+function speak(lang) {
+  const next = /^de\b/i.test(lang) ? 'de' : 'en'
+  if (next === document.documentElement.lang) return
+  document.documentElement.lang = next
+  T = cfg.texts[next]
+  S = T.strings
+  label()
+}
 
 function el(tag, cls, text) {
   const n = document.createElement(tag)
@@ -261,11 +290,12 @@ function scroll() { log.scrollTop = log.scrollHeight }
 function note(text) { log.appendChild(el('div', 'note', text)); scroll() }
 function fill(t, k, v) { return t.split('{' + k + '}').join(v) }
 const seen = new Set()
+let lastId = null
 function addMessage(m) {
   if (m.id && seen.has(m.id)) return
-  if (m.id) seen.add(m.id)
+  if (m.id) { seen.add(m.id); lastId = m.id }
   const box = el('div', 'msg ' + (m.author === 'visitor' ? 'visitor' : m.author === 'person' ? 'person' : 'bot'))
-  if (m.author !== 'visitor') box.appendChild(el('span', 'who', m.author === 'person' ? (m.authorName || '') : cfg.botName))
+  if (m.author !== 'visitor') box.appendChild(el('span', 'who', m.author === 'person' ? (m.authorName || '') : T.botName))
   box.appendChild(document.createTextNode(m.text))
   const links = (m.sources || []).filter((s) => /^https?:\/\//i.test(s.url))
   if (links.length) {
@@ -282,9 +312,10 @@ function addMessage(m) {
   }
   log.appendChild(box)
   scroll()
+  return box
 }
 function showIntro(hasMessages) {
-  if (cfg.greeting) addMessage({ author: 'bot', text: cfg.greeting, sources: [] })
+  if (T.greeting) addMessage({ author: 'bot', text: T.greeting, sources: [] }).id = 'greeting'
   if (hasMessages) return
   if (cfg.instances) {
     // The app's empty state until the first message: the mark, the greeting, the privacy note, the questions.
@@ -363,7 +394,7 @@ async function send(text) {
   if (!text) return
   $('send').disabled = true
   try {
-    const body = { text, language: navigator.language || null }
+    const body = { text, language: document.documentElement.lang }
     if (cfg.instances) body.person = person
     const data = await api('/api/messages', body)
     if (privacyShown) { const p = $('privacy'); if (p) p.remove(); const c = $('chips'); if (c) c.remove(); if (cfg.instances) { log.classList.remove('empty'); log.querySelector('.mark').remove() } privacyShown = false }
@@ -383,7 +414,9 @@ async function stream() {
   streaming = ctrl
   let ended = false
   try {
-    const res = await fetch(base + '/api/events' + q(), { headers: { 'x-ee-visitor': token, accept: 'text/event-stream' }, signal: ctrl.signal, credentials: 'omit' })
+    const res = await fetch(base + '/api/events' + q() + (lastId ? '&after=' + encodeURIComponent(lastId) : ''), { headers: { 'x-ee-visitor': token, accept: 'text/event-stream' }, signal: ctrl.signal, credentials: 'omit' })
+    // 409: the chat was closed while the connection was down.
+    if (res.status === 409) { on({ type: 'closed' }); return }
     if (!res.ok || !res.body) throw new Error('events: HTTP ' + res.status)
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
     let buf = ''
@@ -471,6 +504,7 @@ if (window.parent === window) {
     if (ev.source !== window.parent || cfg.parents.indexOf(ev.origin) < 0) return
     const d = ev.data
     if (!d) return
+    if (d.type === 'ee-support:lang' && typeof d.lang === 'string') { speak(d.lang); return }
     if (cfg.instances) {
       const root = document.documentElement
       if (d.type === 'ee-support:theme') root.dataset.theme = d.theme === 'dark' ? 'dark' : 'light'

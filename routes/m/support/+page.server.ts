@@ -1,10 +1,10 @@
 import { error } from '@sveltejs/kit'
 import type { Actions, PageServerLoad } from 'eigen-sdk/official/ui/types'
 import { act, field, member, run, type PageEvent, type ConversationView, type GapView, type MessageView, type RulesView, type SiteView } from '../../../page-server'
-import type { Locale } from 'eigen-sdk/official'
+import { liveDependency, type Locale } from 'eigen-sdk/official'
 import type { SupportMessageKey } from '../../../messages'
 import { serverMessages } from '../../../server-messages'
-import { CONVERSATION_STATES, MOODS, TIERS } from '../../../types'
+import { CONVERSATION_STATES, MOODS, SUPPORT_MODULE_ID, TIERS } from '../../../types'
 
 /**
  * /m/support: the Support desk, laid out like Messages. The list keeps the two kinds of channel apart —
@@ -48,7 +48,9 @@ function manyOf<T extends string>(url: URL, name: string, set: readonly T[] | nu
   return vs as T[]
 }
 
-export const load = (async ({ locals, url, request }) => {
+export const load = (async ({ locals, url, request, depends }) => {
+  // Read again the moment a chat changes (announce.ts).
+  depends(liveDependency(SUPPORT_MODULE_ID))
   const { ctx, admin, locale } = await member({ locals, request })
   const [sites, rules] = await Promise.all([run<{ sites: SiteView[] }>(ctx, 'support.sites_list', {}), run<RulesView>(ctx, 'support.rules_get', {})])
   const channels = sites.sites.map((s) => ({ id: s.id, name: s.name, kind: kindOfSite(s.kind) }))

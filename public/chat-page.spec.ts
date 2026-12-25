@@ -53,4 +53,16 @@ describe('chat page', () => {
     expect(web).not.toContain('.app ')
     expect(web).not.toContain('id="mark"')
   })
+
+  it('carries its words in both languages, so it can follow the page; the company’s own words stay as written', () => {
+    const texts = (style: object) => {
+      const html = renderChatPage({ site: { ...site('s'), style: { ...DEFAULT_STYLE, ...style } }, parents: ['https://k.de'], locale: 'de', retentionMonths: 12, nonce: NONCE })
+      expect(html).toContain("d.type === 'ee-support:lang'")
+      return JSON.parse(html.match(/<script type="application\/json" id="cfg">(.*?)<\/script>/)![1]).texts
+    }
+    const own = texts({})
+    expect([own.de.greeting, own.en.greeting]).toEqual(['Hallo! Wie können wir helfen?', 'Hi! How can we help?'])
+    const theirs = texts({ greeting: 'Moin!' })
+    expect([theirs.de.greeting, theirs.en.greeting]).toEqual(['Moin!', 'Moin!'])
+  })
 })

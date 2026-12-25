@@ -6,8 +6,7 @@
 
   /**
    * The one segmented control (owner 12-21: every pill switch slides): a muted track with one white pill that
-   * slides (position + width) to the current item. Items are links (`href`, page navigation — sub-navs, Email's
-   * Mailbox | Studio), buttons (`onselect`, in-page state — scopes, filters, view toggles) or form submits (`name`,
+   * slides (position + width) to the current item. Items are links (`href`, page navigation — sub-navs), buttons (`onselect`, in-page state — scopes, filters, view toggles) or form submits (`name`,
    * each item's `value` — the calendar's week toggle). One size: a 32px track (--control-h) with 24px items. Each label reserves its medium-weight width up front, so the
    * current item's heavier font never shifts its neighbours. Before the first measure (server render, hydration)
    * the current item paints its own pill, so nothing flashes empty. `trailing` renders inside the track after the
