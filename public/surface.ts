@@ -312,12 +312,12 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
             if (!pass && body.person) return fail(400, 'pub_person_anonymous', locale)
             const at = d.now()
             const session = visitorSessionOf(token)
+            const language = body.language && LANG.test(body.language) ? body.language : null
             let c = await d.store.openConversationOf(site.id, session)
             if (!c) {
               const tier = tierFor(pass)
               // The person as the instance states it (unsigned); the pass proves only the company.
               const identity = pass ? { name: body.person?.name ?? null, email: body.person?.email ?? null } : null
-              const language = body.language && LANG.test(body.language) ? body.language : null
               c = await d.store.addConversation({
                 siteId: site.id,
                 visitorSession: session,
@@ -343,7 +343,7 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
               await d.emit('support.conversation_started', { conversationId: c.id, siteId: site.id, tier })
             }
             const m = await d.store.addMessage({ conversationId: c.id, author: 'visitor', personId: null, text: body.text, sources: [], decisionIds: [], answers: {}, at })
-            c = await d.store.updateConversation(c.id, { lastMessageAt: at })
+            c = await d.store.updateConversation(c.id, { lastMessageAt: at, ...(language ? { language } : {}) })
             runPipeline(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
             const view = conversationView(c, await namesOf(d, [], c))
             return json(201, { message: visitorMessageWire(m, {}), conversation: view, canTalkToPerson: view.canTalkToPerson })

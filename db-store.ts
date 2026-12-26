@@ -146,6 +146,7 @@ const PATCH_COLUMNS = {
   mood: 'mood',
   email: 'email',
   lastMessageAt: 'last_message_at',
+  language: 'language',
   emailAskedAt: 'email_asked_at',
   consentAt: 'consent_at',
 } as const

@@ -109,7 +109,7 @@ export type Conversation = {
   area: string | null
   /** Clef's mood over the conversation, null before one. */
   mood: Mood | null
-  /** The visitor's language as the widget reported it (BCP 47), null when unknown. */
+  /** The language of the page the chat is on, as the widget last reported it (BCP 47), null when unknown. */
   language: string | null
   startedAt: Date
   lastMessageAt: Date
@@ -290,7 +290,7 @@ export type SupportStore = {
   /** Changes state/holder/escalatedAt/closedAt and the latest classification fields. */
   updateConversation(
     id: string,
-    patch: Partial<Pick<Conversation, 'state' | 'holderId' | 'escalatedAt' | 'closedAt' | 'area' | 'mood' | 'email' | 'lastMessageAt' | 'emailAskedAt' | 'consentAt'>>,
+    patch: Partial<Pick<Conversation, 'state' | 'holderId' | 'escalatedAt' | 'closedAt' | 'area' | 'mood' | 'email' | 'lastMessageAt' | 'emailAskedAt' | 'consentAt' | 'language'>>,
   ): Promise<Conversation>
   // abuse (plan §4.3)
   /** Refuses a visitor (by the hashed session) on the public endpoints until `until`; a later block extends it. */

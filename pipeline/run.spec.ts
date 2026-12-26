@@ -287,10 +287,12 @@ describe('one visitor message', () => {
     expect(offered).toEqual({ billing: 'The message is about billing.', product: 'The message is about product.' })
   })
 
-  it('the writer is told the visitor’s language', async () => {
-    const { c, m } = await chat({ language: 'es-MX' }, '?')
+  it('the writer answers in the page’s language, whatever the visitor writes in', async () => {
+    const { c, m } = await chat({ language: 'de-DE' }, 'hi')
     await runVisitorMessage(d, { conversationId: c.id, messageId: m.id, talkToPerson: false })
-    expect(replies()[0]).toContain('write in es')
+    expect(replies()[0]).toContain('Always write in German')
+    expect(replies()[0]).toContain('reply in German')
+    expect(replies()[0]).not.toContain('language of the visitor’s message')
   })
 
   it('sales interest: an ask for an email (with the consent line); an email left after it is consent and makes a contact', async () => {

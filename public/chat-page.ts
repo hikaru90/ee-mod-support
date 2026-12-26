@@ -234,6 +234,8 @@ const cfg = JSON.parse(document.getElementById('cfg').textContent)
 // The language's own words (cfg.texts); speak() switches them when the page around the chat does.
 let T = cfg.texts[document.documentElement.lang]
 let S = T.strings
+// The page's own language: replies are written in it, also where the chat's fixed words only exist in English.
+let pageLang = new URLSearchParams(location.search).get('lang') || document.documentElement.lang
 const base = location.pathname.replace(/\/chat$/, '')
 let pass = null
 let person = null
@@ -272,6 +274,7 @@ function label() {
 label()
 /** The page's language changed: the chat's own words follow, what was written stays. */
 function speak(lang) {
+  pageLang = lang || document.documentElement.lang
   const next = /^de\b/i.test(lang) ? 'de' : 'en'
   if (next === document.documentElement.lang) return
   document.documentElement.lang = next
@@ -394,7 +397,7 @@ async function send(text) {
   if (!text) return
   $('send').disabled = true
   try {
-    const body = { text, language: document.documentElement.lang }
+    const body = { text, language: pageLang }
     if (cfg.instances) body.person = person
     const data = await api('/api/messages', body)
     if (privacyShown) { const p = $('privacy'); if (p) p.remove(); const c = $('chips'); if (c) c.remove(); if (cfg.instances) { log.classList.remove('empty'); log.querySelector('.mark').remove() } privacyShown = false }

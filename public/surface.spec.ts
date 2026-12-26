@@ -330,6 +330,15 @@ describe('support public surface', () => {
 })
 
 describe('the visitor’s language', () => {
+  it('a chat follows the page when its language changes; a message that names none keeps it', async () => {
+    const language = async () => (await store.conversations({ limit: 10 })).map((c) => c.language)
+    await call('POST', '/api/messages', { body: { text: 'hi', language: 'en' } })
+    await call('POST', '/api/messages', { body: { text: 'hi', language: 'de' } })
+    expect(await language()).toEqual(['de'])
+    await call('POST', '/api/messages', { body: { text: 'hi' } })
+    expect(await language()).toEqual(['de'])
+  })
+
   it('errors read in the chat page’s lang; without one, in the reader’s (their cookie, else the company’s)', async () => {
     expect(await (await call('POST', '/api/email', { lang: 'de-DE', body: { email: 'a@k.de', consent: true } })).json()).toEqual({ error: 'Schreib zuerst eine Nachricht.' })
     expect(await (await call('POST', '/api/email', { lang: 'en', body: { email: 'a@k.de', consent: true } })).json()).toEqual({ error: 'Write a message first.' })
