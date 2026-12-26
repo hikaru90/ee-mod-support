@@ -125,7 +125,7 @@
   var side = 'right'
   function draw(look) {
     var glass = movable || look.launcherIcon === 'chat'
-    var accent = look.accentColor && HEX.test(look.accentColor) ? look.accentColor : '#2f5d50'
+    var accent = look.accentColor && HEX.test(look.accentColor) ? look.accentColor : '#18181b'
     var radius = Math.max(0, Math.min(32, Number(look.radius) || 16))
     side = look.position === 'bottom-left' ? 'left' : 'right'
     style.textContent =

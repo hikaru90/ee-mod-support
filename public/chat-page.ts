@@ -83,7 +83,10 @@ export function renderChatPage({ site, parents, locale, retentionMonths, nonce }
   const app = site.kind === 'instances'
   const appLook = app
     ? APP_CSS + (bg ? '' : 'html,body{background:none}') + (accent ? '' : ':root{--accent:#18181b}:root[data-theme=dark]{--accent:#d0d8e1;--on-accent:#1d2833}')
-    : ''
+    : bg
+      ? ''
+      : // On the dark scheme: no accent of its own = white on black turned round; an accent as text is lightened to stay readable.
+        `@media (prefers-color-scheme:dark){${accent ? '.link{color:color-mix(in srgb,var(--accent) 55%,#fff)}' : ':root{--accent:#f4f4f5;--on-accent:#18181b}'}}`
   // Colours are checked #hex above; null = the neutral scheme (light/dark by prefers-color-scheme).
   const vars = [
     accent ? `--accent:${accent};` : '',
@@ -100,7 +103,7 @@ export function renderChatPage({ site, parents, locale, retentionMonths, nonce }
 <meta name="referrer" content="no-referrer">
 <title>${escapeHtml(texts[locale].botName)}</title>
 <style nonce="${nonce}">
-:root{--accent:#2f5d50;--on-accent:#fff;--bg:#ffffff;--fg:#1d1d1f;--muted:#6b6b70;--line:#e4e4e7;--bubble:#f2f2f4;--radius:16px;color-scheme:light dark}
+:root{--accent:#18181b;--on-accent:#fff;--bg:#ffffff;--fg:#1d1d1f;--muted:#6b6b70;--line:#e4e4e7;--bubble:#f2f2f4;--radius:16px;color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root{--bg:#18181b;--fg:#f4f4f5;--muted:#a1a1aa;--line:#2e2e33;--bubble:#26262b}}
 :root{${vars}}
 *{box-sizing:border-box}

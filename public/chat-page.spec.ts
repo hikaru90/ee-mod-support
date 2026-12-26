@@ -40,6 +40,8 @@ describe('chat page', () => {
     expect(page('instances', '#abcdef')).not.toContain(':root{--accent:#18181b}')
     expect(page('instances', '#abcdef')).toContain('--accent:#abcdef;')
     expect(page('website', null)).not.toContain(':root{--accent:#18181b}')
+    expect(page('website', null)).toContain('(prefers-color-scheme:dark){:root{--accent:#f4f4f5;--on-accent:#18181b}}')
+    expect(page('website', '#1f43ff')).not.toContain('--on-accent:#18181b')
   })
 
   it('only the chat inside an instance has the app look: see-through, themed by the app, its own message line', () => {
