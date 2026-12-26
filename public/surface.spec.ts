@@ -330,6 +330,13 @@ describe('support public surface', () => {
 })
 
 describe('the visitor’s language', () => {
+  it('the chat page is told the language of the page around it, also one it has no words in', async () => {
+    const page = async (lang: string) => await (await call('GET', '/chat', { lang })).text()
+    expect(await page('fr-CA')).toContain('"pageLanguage":"fr-CA"')
+    expect(await page('fr-CA')).toContain('<html lang="en">')
+    expect(await page('</script>')).toContain('"pageLanguage":"en"')
+  })
+
   it('a chat follows the page when its language changes; a message that names none keeps it', async () => {
     const language = async () => (await store.conversations({ limit: 10 })).map((c) => c.language)
     await call('POST', '/api/messages', { body: { text: 'hi', language: 'en' } })

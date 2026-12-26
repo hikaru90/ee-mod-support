@@ -12,7 +12,7 @@ import { visitorMessages, visitorStrings } from './messages'
  */
 
 /** `parents`: the origins whose postMessage the page believes (a website's allowed origins, or the verified pass's). */
-export type ChatPageInput = { site: Site; parents: readonly string[]; locale: Locale; retentionMonths: number; nonce: string }
+export type ChatPageInput = { site: Site; parents: readonly string[]; locale: Locale; pageLanguage?: string | null; retentionMonths: number; nonce: string }
 
 const COLOR = /^#[0-9a-fA-F]{3,8}$/
 const URL_RE = /^https:\/\/[^\s"'<>]+$/
@@ -60,7 +60,7 @@ function textsIn(locale: Locale, s: Style, retentionMonths: number) {
   }
 }
 
-export function renderChatPage({ site, parents, locale, retentionMonths, nonce }: ChatPageInput): string {
+export function renderChatPage({ site, parents, locale, pageLanguage, retentionMonths, nonce }: ChatPageInput): string {
   if (!/^[A-Za-z0-9+/=]{16,}$/.test(nonce)) throw new Error('support: the chat page needs a base64 nonce')
   const s = site.style
   const accent = color('accentColor', s.accentColor)
@@ -75,6 +75,8 @@ export function renderChatPage({ site, parents, locale, retentionMonths, nonce }
     instances: site.kind === 'instances',
     parents,
     texts,
+    // The language of the page around the chat (BCP 47): replies are written in it, also where the fixed words only exist in English.
+    pageLanguage: pageLanguage ?? locale,
     botAvatarUrl: avatar,
     suggested: s.suggestedQuestions,
   }
@@ -237,8 +239,7 @@ const cfg = JSON.parse(document.getElementById('cfg').textContent)
 // The language's own words (cfg.texts); speak() switches them when the page around the chat does.
 let T = cfg.texts[document.documentElement.lang]
 let S = T.strings
-// The page's own language: replies are written in it, also where the chat's fixed words only exist in English.
-let pageLang = new URLSearchParams(location.search).get('lang') || document.documentElement.lang
+let pageLang = cfg.pageLanguage
 const base = location.pathname.replace(/\/chat$/, '')
 let pass = null
 let person = null

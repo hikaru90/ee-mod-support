@@ -242,7 +242,9 @@ export function createSupportPublicSurface(deps: () => Promise<VisitorDeps>): Pu
             const nonce = randomBytes(18).toString('base64')
             // Parents whose postMessage is believed: the website's origins, or the verified pass's.
             const parents = pass ? pass.origins : site.allowedOrigins
-            const html = renderChatPage({ site: await lookOf(d, site), parents, locale, retentionMonths: rules.retentionMonths, nonce })
+            const lang = url.searchParams.get('lang')
+            const pageLanguage = lang && LANG.test(lang) ? lang : null
+            const html = renderChatPage({ site: await lookOf(d, site), parents, locale, pageLanguage, retentionMonths: rules.retentionMonths, nonce })
             return new Response(html, {
               headers: {
                 'content-type': 'text/html; charset=utf-8',
