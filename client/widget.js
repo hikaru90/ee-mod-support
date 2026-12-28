@@ -42,8 +42,9 @@
     sparkle: 'M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2z',
   }
   var HEX = /^#[0-9a-fA-F]{3,8}$/
-  /** Where the chat fills the screen: small phones; with the page's own entry, everywhere its menu is a drawer. */
-  var FULL = menuOnPhones ? '(max-width:767.98px)' : '(max-width:480px)'
+  /** Where the chat fills the screen: small phones; with the page's own entry, everywhere its menu is a drawer and
+   *  on every touch screen (a phone on its side, a tablet), where the bubble would lie on the page's send button. */
+  var FULL = menuOnPhones ? '(max-width:767.98px),(pointer:coarse)' : '(max-width:480px)'
 
   var host = document.createElement('div')
   host.setAttribute('data-ee-support', '')
