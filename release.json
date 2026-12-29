@@ -1,6 +1,6 @@
 {
   "id": "support",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "coreApi": "^1.25.0",
   "mounts": [
     {
